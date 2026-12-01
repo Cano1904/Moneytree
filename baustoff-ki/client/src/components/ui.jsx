@@ -1,6 +1,7 @@
 // Wiederverwendbare UI-Bausteine
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
+import Icon from './Icon.jsx';
 
 // ---------- Toasts ----------
 const ToastCtx = createContext(() => {});
@@ -90,7 +91,7 @@ export function Dropzone({ onFiles, accept, multiple = false, label = 'Datei hie
     <div className={`drop ${over ? 'over' : ''}`} onClick={() => !disabled && ref.current.click()}
       onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
       onDrop={(e) => { e.preventDefault(); setOver(false); if (!disabled && e.dataTransfer.files.length) onFiles([...e.dataTransfer.files]); }}>
-      <div style={{ fontSize: 28 }}>📄</div>
+      <div style={{ width: 48, height: 48, borderRadius: 14, background: 'var(--brand-50)', color: 'var(--brand)', display: 'grid', placeItems: 'center', margin: '0 auto 8px' }}><Icon name="upload" size={22} /></div>
       <div style={{ fontWeight: 600 }}>{label}</div>
       {hint && <div className="muted small">{hint}</div>}
       <input ref={ref} type="file" hidden accept={accept} multiple={multiple} onChange={(e) => { if (e.target.files.length) onFiles([...e.target.files]); e.target.value = ''; }} />

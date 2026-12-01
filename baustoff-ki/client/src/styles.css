@@ -177,7 +177,8 @@ hr { border: none; border-top: 1px solid var(--line); margin: 16px 0; }
 .tile { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); cursor: pointer; font: inherit; color: var(--text); text-align: left; transition: transform .12s, border-color .15s; }
 .tile:hover { transform: translateY(-2px); border-color: var(--brand-100); }
 .tile .ti { width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center; background: var(--brand-50); color: var(--brand-600); flex: none; }
-.tile b { display: block; font-size: 14px; } .tile small { color: var(--muted); font-size: 12px; }
+.tile b { display: block; font-size: 14px; overflow-wrap: anywhere; hyphens: auto; }
+.qr svg { width: 100%; height: auto; display: block; } .tile small { color: var(--muted); font-size: 12px; }
 @media (max-width: 1150px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* ---------- Kunden ---------- */

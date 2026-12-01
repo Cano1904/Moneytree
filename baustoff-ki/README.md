@@ -27,7 +27,17 @@ Entwicklung mit Hot-Reload: `npm run dev` (API auf :3000, Oberfläche auf http:/
 | `DATA_DIR` | Ablage für Datenbank und Dokumente (Standard `./data`) |
 | `ANTHROPIC_API_KEY` | Claude-API-Key (alternativ in den Einstellungen hinterlegen) |
 | `ANTHROPIC_MODEL` | Modell (Standard `claude-opus-5-5`) |
-| `APP_PASSWORD` | Optionaler Zugangsschutz (HTTP-Basic-Auth, Benutzername beliebig) |
+
+## Anmeldung & Team
+
+Beim ersten Aufruf richtet die erste Person das **Firmenkonto** ein und wird Administrator. Weitere Mitarbeiter registrieren sich selbst (Rolle **Innendienst** oder **Außendienst**) mit dem **Firmen-Zugangscode**, den der Administrator unter *Einstellungen → Team* sieht und jederzeit erneuern kann. Dort lassen sich auch Mitarbeiter direkt anlegen, Rollen ändern, Passwörter neu setzen und Konten sperren. Passwörter werden mit scrypt gespeichert, die Anmeldung läuft über ein HttpOnly-Sitzungs-Cookie (30 Tage); nach 5 Fehlversuchen wird die E-Mail 5 Minuten gesperrt.
+
+## Kunden & Schnellerfassung
+
+* **Kunden** sind der Einstieg: jede Kundenkarte zeigt laufende LVs, Aufträge, Umsatz (gewonnene Angebote) und offenes Volumen; die **Kundenakte** listet alle LVs getrennt nach *laufend*, *abgeschlossen (Auftrag)* und *verloren*.
+* **Neues LV**: Kunde wählen oder neu anlegen → Bauvorhaben → Datei ablegen → direkt in die Preiserfassung.
+* **Schnellerfassung**: EK eintippen, *Enter* springt zur nächsten Position; eine ganze Preisspalte aus Excel lässt sich mit *Strg+V* einfügen. Je Position kann ein **Text im Angebot** hinterlegt werden (z. B. „Angeboten: Fabrikat …“), der im Angebots-PDF unter der Position erscheint.
+* Jedes Projekt hat einen **verantwortlichen Mitarbeiter**. Standardbereich ist GaLaBau; der Hochbau-Modus lässt sich in den Einstellungen zuschalten.
 
 ## iPhone-App
 
@@ -39,7 +49,7 @@ Baustoff-KI ist als **installierbare Web-App (PWA)** gebaut – kein App Store, 
 
 Auf dem Handy gibt es eine eigene Oberfläche: untere Navigation (Start, Projekte, Anfragen, Nachfassen, Mehr), Positionen als Karten mit Menge/EK/Aufschlag direkt editierbar, Vollbild-Dialoge, **📷 Foto aufnehmen** für LVs, Lieferantenangebote und Pläne, Telefonnummern zum Antippen und Anrufen.
 
-Für den Zugriff **unterwegs** (außerhalb des WLANs) den Server per HTTPS erreichbar machen (Reverse-Proxy, VPN wie Tailscale o. Ä.) und `APP_PASSWORD` setzen. Unter HTTPS wird zusätzlich ein Service Worker aktiv (schnellerer Start, Oberfläche auch bei kurzem Funkloch).
+Für den Zugriff **unterwegs** (außerhalb des WLANs) den Server per HTTPS erreichbar machen (Reverse-Proxy, VPN wie Tailscale o. Ä.) absichern. Unter HTTPS wird zusätzlich ein Service Worker aktiv (schnellerer Start, Oberfläche auch bei kurzem Funkloch).
 
 ## KI & Human-in-the-Loop
 
@@ -94,4 +104,4 @@ Sicherung: **Einstellungen → Datenbank-Backup**; Dokumente liegen unter `DATA_
 * Gescannte LVs/Angebote und Pläne benötigen für die automatische Erkennung einen KI-Key; ohne Key: manuelle Erfassung bzw. Messwerkzeug.
 * Preise ins Original eintragen funktioniert bei text-basierten PDFs (an Platzhaltern wie `.......` bzw. am rechten Rand); abweichende Mengen werden auf der Zusammenstellungsseite ausgewiesen. Bei Scans wird das neu gesetzte Angebots-LV verwendet.
 * GAEB 90 wird nur eingeschränkt gelesen (Warnhinweis je Position); GAEB DA XML wird vollständig unterstützt.
-* Mehrbenutzer ohne Rechteverwaltung (Benutzerauswahl für Verlauf/Signatur); für den Netzbetrieb `APP_PASSWORD` setzen.
+* Rollen steuern bisher nur Verwaltungsrechte (Einstellungen, Team, Backup); alle angemeldeten Mitarbeiter sehen alle Kunden und LVs.

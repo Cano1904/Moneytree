@@ -44,9 +44,9 @@ export default function Project() {
         </div>
         <div className="row">
           {showHochbau && <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={p.mode} onChange={(m) => patch({ mode: m })} />}
-          <select style={{ width: 190 }} value={p.owner_id || ''} onChange={(e) => patch({ owner_id: e.target.value ? Number(e.target.value) : null })} title="Verantwortlich">
+          <select style={{ width: 230 }} value={p.owner_id || ''} onChange={(e) => patch({ owner_id: e.target.value ? Number(e.target.value) : null })} title="Verantwortlich">
             <option value="">Verantwortlich: –</option>
-            {(team.data || []).filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role_label})</option>)}
+            {(team.data || []).filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>Verantwortlich: {u.name}</option>)}
           </select>
           <select style={{ width: 200 }} value={p.status} onChange={(e) => patch({ status: e.target.value })}>{PROJECT_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
         </div>

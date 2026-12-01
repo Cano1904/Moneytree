@@ -80,9 +80,9 @@ function MobileSetup() {
   const { data } = useLoad('/mobile-info');
   return (
     <div className="card stack">
-      <h2>📱 iPhone-App einrichten</h2>
+      <h2>iPhone-App einrichten</h2>
       <div className="row" style={{ alignItems: 'flex-start', gap: 16 }}>
-        {data?.qr && <div style={{ background: '#fff', padding: 6, borderRadius: 8, width: 150 }} dangerouslySetInnerHTML={{ __html: data.qr }} />}
+        {data?.qr && <div className="qr" style={{ background: '#fff', padding: 6, borderRadius: 10, width: 150, flex: 'none' }} dangerouslySetInnerHTML={{ __html: data.qr }} />}
         <ol className="small grow" style={{ margin: 0, paddingLeft: 18 }}>
           <li>iPhone im selben WLAN wie dieser Rechner.</li>
           <li>QR-Code mit der Kamera scannen oder in Safari öffnen:<br />{(data?.urls || []).map((u) => <b key={u} style={{ display: 'block' }}>{u}</b>)}{data && !data.urls.length && <span className="muted">keine Netzwerkadresse gefunden</span>}</li>
@@ -90,7 +90,7 @@ function MobileSetup() {
           <li>Baustoff-KI startet dann wie eine App – mit Kamera-Upload für LVs, Lieferantenangebote und Pläne.</li>
         </ol>
       </div>
-      {data && !data.secure && <div className="muted small">Tipp: Für unterwegs (außerhalb des WLANs) den Server über HTTPS erreichbar machen (z. B. Reverse-Proxy oder VPN) und <code>APP_PASSWORD</code> setzen.</div>}
+      {data && !data.secure && <div className="muted small">Tipp: Für unterwegs (außerhalb des WLANs) den Server über HTTPS erreichbar machen (z. B. Reverse-Proxy oder VPN).</div>}
     </div>
   );
 }

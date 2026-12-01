@@ -4,6 +4,7 @@ import { api, download, docUrl } from '../api.js';
 import { Badge, Dot, Dropzone, Empty, Field, Modal, NumInput, Seg, useAction, useIsMobile, useLoad, useToast } from './ui.jsx';
 import PositionDrawer from './PositionDrawer.jsx';
 import QuickEntry from './QuickEntry.jsx';
+import Icon from './Icon.jsx';
 import RequestDialog from './RequestDialog.jsx';
 import { fmtEUR, fmtNum, fmtPct, KNOWN_UNITS } from '../../../shared/format.js';
 import { GROUP_NAMES } from '../../../shared/groups.js';
@@ -117,10 +118,11 @@ export default function LvWorkspace({ lvId, onChange, onDeleted }) {
         <div className="card kpi"><div className="l">Angebot netto</div><div className="v">{fmtEUR(totals.net)}</div><div className="muted small">brutto {fmtEUR(totals.gross)}{totals.optional ? ` · Bedarf/Alt. ${fmtEUR(totals.optional)}` : ''}</div></div>
         <div className="card kpi"><div className="l">Einstand (EK inkl. Rabatt/Fracht)</div><div className="v">{fmtEUR(totals.einstand)}</div></div>
         <div className="card kpi"><div className="l">Deckungsbeitrag / Marge</div><div className="v" style={{ color: totals.margin_pct !== null && totals.margin_pct < data.minMargin ? 'var(--red)' : undefined }}>{fmtEUR(totals.db)} · {fmtPct(totals.margin_pct)}</div></div>
-        <div className="card kpi"><div className="l">Preise vollständig</div><div className="v">{totals.priced}/{totals.count}</div><div className="muted small">{totals.missing ? `🟡 ${totals.missing} ohne Preis/Menge` : '🟢 vollständig'}{totals.belowMin ? ` · 🔴 ${totals.belowMin} unter Mindestmarge` : ''}</div></div>
+        <div className="card kpi"><div className="l">Preise vollständig</div><div className="v">{totals.priced}/{totals.count}</div><div className="muted small">{totals.missing ? `${totals.missing} ohne Preis/Menge` : 'vollständig'}{totals.belowMin ? ` · ${totals.belowMin} unter Mindestmarge` : ''}</div></div>
       </div>
 
-      <div className="card">
+      <details className="card" open={!isMobile}>
+        <summary style={{ fontWeight: 700, color: 'var(--text)', marginBottom: 10 }}>Kalkulation & Aufschläge <span className="muted small" style={{ fontWeight: 500 }}>· global {fmtNum(lv.global_markup, 1)} % · Mindestmarge {fmtNum(lv.min_margin, 1)} %</span></summary>
         <div className="row" style={{ gap: 14, alignItems: 'flex-end' }}>
           <Field label={`Globaler Aufschlag (aktuell ${fmtNum(lv.global_markup, 1)} %)`}><div className="row"><input style={{ width: 90 }} value={globalMk} onChange={(e) => setGlobalMk(e.target.value)} placeholder="%" inputMode="decimal" /><button className="btn primary" disabled={globalMk === '' || busy} onClick={() => applyMarkup({ scope: 'global', markup_pct: Number(globalMk.replace(',', '.')) })}>Gesamtes LV</button></div></Field>
           <Field label="Aufschlag je Warengruppe"><div className="row">
@@ -132,9 +134,9 @@ export default function LvWorkspace({ lvId, onChange, onDeleted }) {
           <Field label="Mindestmarge %" style={{ width: 120 }}><NumInput className="" value={lv.min_margin} onCommit={async (v) => { await run(() => api.patch(`/lvs/${lvId}`, { min_margin: v })); refresh(); }} /></Field>
         </div>
         {data.calculations?.filter((c) => c.scope === 'gruppe').length > 0 && <div className="muted small" style={{ marginTop: 8 }}>Gruppen-Aufschläge: {data.calculations.filter((c) => c.scope === 'gruppe').map((c) => `${c.group_name} ${fmtNum(c.markup_pct, 1)} %`).join(' · ')}</div>}
-      </div>
+      </details>
 
-      {(lv.issues || []).length > 0 && <div className="callout">{lv.issues.map((i) => <div key={i.key}>💡 {i.msg}</div>)}</div>}
+      {(lv.issues || []).length > 0 && <details className="callout" open={!isMobile}><summary style={{ color: 'var(--text)', fontWeight: 600 }}>{lv.issues.length} Hinweis(e) zu möglichem fehlendem Zubehör</summary>{lv.issues.map((i) => <div key={i.key} style={{ marginTop: 4 }}>• {i.msg.replace('Fehlendes Zubehör? ', '')}</div>)}</details>}
 
       <div className="row between">
         <div className="row">
@@ -145,11 +147,11 @@ export default function LvWorkspace({ lvId, onChange, onDeleted }) {
           <select style={{ width: 170 }} value={filter.supplier} onChange={(e) => setFilter({ ...filter, supplier: e.target.value })}><option value="">Alle Lieferanten</option>{(suppliers.data || []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select>
         </div>
         <div className="row">
-          <button className="btn" onClick={async () => { const r = await run(() => api.post(`/lvs/${lvId}/suggest-suppliers`, {})); if (r) setSuggest(r); }}>🤖 Lieferanten vorschlagen</button>
-          <button className="btn" onClick={async () => { const r = await run(() => api.post(`/lvs/${lvId}/check`), (x) => `Prüfung: ${x.flagged} Position(en) mit Hinweisen`); if (r) refresh(); }}>✔ Plausibilität prüfen</button>
-          <button className="btn" onClick={async () => { const r = await run(() => api.post(`/lvs/${lvId}/positions`, { short_text: 'Neue Position' })); if (r) { await refresh(); setOpen(r.id); } }}>＋ Position</button>
+          <button className="btn" onClick={async () => { const r = await run(() => api.post(`/lvs/${lvId}/suggest-suppliers`, {})); if (r) setSuggest(r); }}><Icon name="sparkles" /> Lieferanten vorschlagen</button>
+          <button className="btn" onClick={async () => { const r = await run(() => api.post(`/lvs/${lvId}/check`), (x) => `Prüfung: ${x.flagged} Position(en) mit Hinweisen`); if (r) refresh(); }}><Icon name="check" /> Plausibilität prüfen</button>
+          <button className="btn" onClick={async () => { const r = await run(() => api.post(`/lvs/${lvId}/positions`, { short_text: 'Neue Position' })); if (r) { await refresh(); setOpen(r.id); } }}><Icon name="plus" /> Position</button>
           <details style={{ position: 'relative' }}>
-            <summary className="btn">⬇ Export</summary>
+            <summary className="btn"><Icon name="upload" style={{ transform: 'rotate(180deg)' }} /> Export</summary>
             <div className="card" style={{ position: 'absolute', right: 0, zIndex: 10, width: 300 }}>
               <div className="stack">
                 <button className="btn" onClick={() => exp('pdf', 'pdf')}>Angebots-LV (PDF)</button>
