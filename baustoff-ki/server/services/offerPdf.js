@@ -75,7 +75,10 @@ export function generateLvPdf({ project, customer, offer, positions, settings, m
     doc.font('Helvetica').fontSize(7.5);
     const lt = longText && p.long_text ? safe(p.long_text) : '';
     const lh = lt ? doc.heightOfString(lt, { width: W.text - 6 }) + 2 : 0;
-    ensure(Math.min(sh + lh + 8, 300));
+    const note = p.offer_note ? safe(p.offer_note) : '';
+    doc.font('Helvetica-Oblique').fontSize(8);
+    const nh = note ? doc.heightOfString(note, { width: W.text - 6 }) + 3 : 0;
+    ensure(Math.min(sh + lh + nh + 8, 300));
     const y0 = y;
     doc.font('Helvetica').fontSize(8.5).text(safe(p.oz || ''), X.oz, y0, { width: W.oz - 4 });
     doc.font('Helvetica-Bold').text(safe(p.short_text + typeNote), X.text, y0, { width: W.text - 6 });
@@ -86,6 +89,8 @@ export function generateLvPdf({ project, customer, offer, positions, settings, m
     }
     y = y0 + sh + 1;
     if (lt) { doc.font('Helvetica').fontSize(7.5).fillColor('#444').text(lt, X.text, y, { width: W.text - 6 }); doc.fillColor('#000'); y = doc.y + 1; }
+    // Angebotstext (z. B. angebotenes Produkt) direkt unter der Position
+    if (note) { doc.font('Helvetica-Oblique').fontSize(8).fillColor('#0b6b47').text(note, X.text, y + 1, { width: W.text - 6 }); doc.fillColor('#000'); y = doc.y + 1; }
     y += 6;
     if (countsInTotal(p) && c.total !== null) curSum += c.total;
   }
@@ -152,6 +157,8 @@ export async function overlayOriginal({ originalBuf, positions, settings, minMar
   line(`MwSt. ${settings.vat_pct} %`, fmtEUR(t.vat));
   line('Summe brutto', fmtEUR(t.gross), bold);
   if (t.missing) line(`${t.missing} Position(en) ohne Preis oder Menge`, null, bold, 9);
+  const notes = positions.filter((p) => p.offer_note && p.pos_type !== 'T');
+  if (notes.length) { y -= 4; line('Angebotstexte zu Positionen:', null, bold, 8); for (const p of notes) line(safe(`${p.oz || ''}: ${p.offer_note}`).replace(/[^\x20-\x7e\xa0-\xff€–›]/g, '?').slice(0, 110), null, font, 8); }
   if (qtyChanged.length) { y -= 4; line('Abweichende Mengen gegenüber dem Original-LV (GP auf Basis der geänderten Menge):', null, bold, 8); for (const t of qtyChanged) line(safe(t).replace(/[^\x20-\x7e\xa0-\xff€–›→]/g, '?').replace('→', '->'), null, font, 8); }
   if (skipped) line(`Hinweis: ${skipped} Preis(e) konnten nicht ins Original eingetragen werden – siehe Angebots-LV.`, null, font, 8);
   return { buf: Buffer.from(await pdf.save()), placed, skipped };

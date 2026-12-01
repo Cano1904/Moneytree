@@ -12,11 +12,16 @@ const { app } = await import('../server/index.js');
 const SAMPLES = path.resolve(import.meta.dirname, '..', 'samples');
 let server, base;
 
-before(async () => { server = app.listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}/api`; });
+let cookie = '';
+before(async () => {
+  server = app.listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}/api`;
+  const res = await fetch(`${base}/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Anna Admin', email: 'anna@firma.de', password: 'geheim123' }) });
+  cookie = res.headers.get('set-cookie').split(';')[0];
+});
 after(() => { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
 
 const call = async (method, url, body) => {
-  const res = await fetch(base + url, { method, headers: body instanceof FormData || !body ? {} : { 'content-type': 'application/json' }, body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
+  const res = await fetch(base + url, { method, headers: { cookie, ...(body instanceof FormData || !body ? {} : { 'content-type': 'application/json' }) }, body: body instanceof FormData ? body : body ? JSON.stringify(body) : undefined });
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('json') ? await res.json() : Buffer.from(await res.arrayBuffer());
   if (!res.ok) throw new Error(`${method} ${url} → ${res.status} ${data.error || ''}`);
@@ -105,4 +110,47 @@ test('Excel/GAEB-Upload, Exporte und geschützte Originale', async () => {
   const mat = await call('POST', `/projects/${p.id}/material-lv`, { items: [{ material: 'Kalksandstein 12DF', qty: 210, unit: 'St', basis: 'Rechner', certainty: 'berechnet' }] });
   const lv = await call('GET', `/lvs/${mat.lvId}`);
   assert.equal(lv.positions[0].group_name, 'Kalksandstein');
+});
+
+test('Anmeldung: Schutz, Registrierung mit Firmencode, Rollen', async () => {
+  const anon = await fetch(`${base}/projects`);
+  assert.equal(anon.status, 401);
+  const status = await (await fetch(`${base}/auth/status`)).json();
+  assert.equal(status.firstUser, false);
+  const reg = (body) => fetch(`${base}/auth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.equal((await reg({ name: 'Bernd', email: 'bernd@firma.de', password: 'geheim123', role: 'aussendienst', code: 'FALSCH' })).status, 400);
+  const settings = await call('GET', '/settings');
+  const ok = await reg({ name: 'Bernd', email: 'bernd@firma.de', password: 'geheim123', role: 'aussendienst', code: settings.registration_code });
+  assert.equal(ok.status, 200);
+  assert.equal((await ok.json()).user.role, 'aussendienst');
+  const bad = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'bernd@firma.de', password: 'falsch!!' }) });
+  assert.equal(bad.status, 401);
+  const good = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'BERND@firma.de', password: 'geheim123' }) });
+  const bc = good.headers.get('set-cookie').split(';')[0];
+  const me = await (await fetch(`${base}/auth/status`, { headers: { cookie: bc } })).json();
+  assert.equal(me.user.name, 'Bernd');
+  assert.equal((await fetch(`${base}/settings`, { method: 'PUT', headers: { cookie: bc, 'content-type': 'application/json' }, body: '{}' })).status, 403, 'Außendienst darf keine Firmeneinstellungen ändern');
+  await fetch(`${base}/auth/logout`, { method: 'POST', headers: { cookie: bc } });
+  assert.equal((await fetch(`${base}/projects`, { headers: { cookie: bc } })).status, 401);
+});
+
+test('Kundenübersicht mit Umsatz und Schnellerfassung', async () => {
+  const p = await call('POST', '/projects', { name: 'Garten Huber', customer_name: 'Huber GaLaBau' });
+  const up = await upload(`/projects/${p.id}/lvs/upload`, 'Beispiel-LV_Aussenanlagen.x83', { useAi: 'false' });
+  const lv = await call('GET', `/lvs/${up.lvId}`);
+  const items = lv.positions.map((x, i) => ({ id: x.id, ek: 10 + i, offer_note: i === 0 ? 'Angeboten: Rechteckpflaster Fabrikat Muster' : undefined }));
+  const q = await call('POST', `/lvs/${up.lvId}/quick`, { items });
+  assert.equal(q.changed.length, 12);
+  const lv2 = await call('GET', `/lvs/${up.lvId}`);
+  assert.equal(lv2.positions[0].offer_note, 'Angeboten: Rechteckpflaster Fabrikat Muster');
+  assert.ok(lv2.totals.net > 0);
+  await call('PATCH', `/projects/${p.id}`, { status: 'auftrag' });
+  const custs = await call('GET', '/customers?q=Huber');
+  assert.equal(custs[0].stats.won, 1);
+  assert.equal(Math.round(custs[0].stats.revenue * 100), Math.round(lv2.totals.net * 100));
+  const detail = await call('GET', `/customers/${custs[0].id}`);
+  assert.equal(detail.projects[0].lvs.length, 1);
+  assert.equal(detail.projects[0].owner_name, 'Anna Admin');
+  const pdf = await call('GET', `/lvs/${up.lvId}/export/pdf`);
+  assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
 });

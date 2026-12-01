@@ -10,7 +10,7 @@ import { calcPosition, calcTotals } from '../shared/pricing.js';
 export class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
 export const bad = (msg) => new HttpError(400, msg);
 export const notFound = (what = 'Eintrag') => new HttpError(404, `${what} nicht gefunden`);
-export const uid = (req) => Number(req.get('x-user-id')) || null;
+export const uid = (req) => req.user?.id ?? null;
 export const must = (row, what) => { if (!row) throw notFound(what); return row; };
 
 /** Datei unverändert ablegen (Original bleibt immer erhalten) und als Dokument registrieren. */

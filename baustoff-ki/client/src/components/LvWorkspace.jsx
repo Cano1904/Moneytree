@@ -1,8 +1,9 @@
 // LV-Tabelle mit Kalkulation: Inline-Bearbeitung, Mehrfachauswahl, Aufschläge (global/Gruppe/Auswahl), Filter, Exporte
 import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { api, download, docUrl } from '../api.js';
-import { Badge, Dot, Dropzone, Empty, Field, Modal, NumInput, useAction, useIsMobile, useLoad, useToast } from './ui.jsx';
+import { Badge, Dot, Dropzone, Empty, Field, Modal, NumInput, Seg, useAction, useIsMobile, useLoad, useToast } from './ui.jsx';
 import PositionDrawer from './PositionDrawer.jsx';
+import QuickEntry from './QuickEntry.jsx';
 import RequestDialog from './RequestDialog.jsx';
 import { fmtEUR, fmtNum, fmtPct, KNOWN_UNITS } from '../../../shared/format.js';
 import { GROUP_NAMES } from '../../../shared/groups.js';
@@ -57,6 +58,8 @@ export default function LvWorkspace({ lvId, onChange, onDeleted }) {
   const [run, busy] = useAction();
   const toast = useToast();
   const isMobile = useIsMobile();
+  const [view, setView] = useState(() => { try { return localStorage.getItem('lvView') || 'schnell'; } catch { return 'schnell'; } });
+  const changeView = (v) => { setView(v); try { localStorage.setItem('lvView', v); } catch { /* */ } };
 
   const positions = data?.positions || [];
   const visible = useMemo(() => positions.filter((p) => {
@@ -135,6 +138,7 @@ export default function LvWorkspace({ lvId, onChange, onDeleted }) {
 
       <div className="row between">
         <div className="row">
+          {!isMobile && <Seg options={[{ value: 'schnell', label: 'Schnellerfassung' }, { value: 'tabelle', label: 'Tabelle & Details' }]} value={view} onChange={changeView} />}
           <input style={{ width: 220 }} placeholder="Filtern …" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
           <select style={{ width: 160 }} value={filter.group} onChange={(e) => setFilter({ ...filter, group: e.target.value })}><option value="">Alle Gruppen</option>{groupsInLv.map((g) => <option key={g}>{g}</option>)}</select>
           <select style={{ width: 150 }} value={filter.state} onChange={(e) => setFilter({ ...filter, state: e.target.value })}>{STATE_FILTERS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
@@ -177,7 +181,7 @@ export default function LvWorkspace({ lvId, onChange, onDeleted }) {
         </div>
       )}
 
-      {isMobile ? (
+      {!isMobile && view === 'schnell' ? <QuickEntry lvId={lvId} positions={visible} minMargin={data.minMargin} onSaved={refresh} /> : isMobile ? (
         <div>
           {visible.map((p) => {
             const title = p.title_path !== lastTitle && p.title_path ? <div key={`t${p.id}`} className="muted small" style={{ fontWeight: 700, margin: '12px 2px 6px' }}>{p.title_path}</div> : null;

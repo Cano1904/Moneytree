@@ -5,6 +5,8 @@ import { useApp } from '../App.jsx';
 import { MODES } from '../../../shared/groups.js';
 
 const LINKS = [
+  ['/projekte', '📁', 'Projekte & LVs', 'Alle Bauvorhaben und LVs'],
+  ['/anfragen', '✉️', 'Lieferantenanfragen', 'Offene Preise bei Lieferanten'],
   ['/plan', '📐', 'Plan analysieren', 'Foto/PDF vom Plan, messen, Material'],
   ['/rechner', '🧮', 'Material-Rechner', 'Pflaster, Terrasse, Schüttgut, Beton …'],
   ['/lieferanten', '🚚', 'Lieferanten', 'Anrufen, Kontakte, Preise'],
@@ -16,7 +18,7 @@ const LINKS = [
 export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
 export default function More() {
-  const { mode, setMode, userId, setUserId, users, theme, setTheme } = useApp();
+  const { mode, setMode, user, showHochbau, theme, setTheme, onLogout } = useApp();
   return (
     <div className="page stack">
       <h1>Mehr</h1>
@@ -26,8 +28,8 @@ export default function More() {
         ))}
       </div>
       <div className="card stack">
-        <Field label="Arbeitsmodus"><Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={mode} onChange={setMode} /></Field>
-        <Field label="Benutzer"><select value={userId} onChange={(e) => setUserId(e.target.value)}>{users.filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+        <div className="row"><span className="avatar">{user.name.split(' ').map((x) => x[0]).slice(0, 2).join('')}</span><div className="grow"><b>{user.name}</b><div className="muted small">{user.email} · {user.role_label}</div></div><button className="btn sm" onClick={onLogout}>Abmelden</button></div>
+        {showHochbau && <Field label="Arbeitsmodus"><Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={mode} onChange={setMode} /></Field>}
         <Field label="Darstellung"><Seg options={[{ value: 'light', label: '☀️ Hell' }, { value: 'dark', label: '🌙 Dunkel' }]} value={theme} onChange={setTheme} /></Field>
       </div>
       {!isStandalone() && (

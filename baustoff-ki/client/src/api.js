@@ -5,18 +5,21 @@ export const saveState = { status: 'idle', at: null };
 const emit = () => listeners.forEach((l) => l({ ...saveState }));
 export const onSaveState = (fn) => { listeners.add(fn); return () => listeners.delete(fn); };
 
-export const getUserId = () => { try { return localStorage.getItem('userId') || ''; } catch { return ''; } };
+// Abgelaufene Anmeldung → App zeigt wieder die Login-Seite
+const authListeners = new Set();
+export const onAuthRequired = (fn) => { authListeners.add(fn); return () => authListeners.delete(fn); };
 
 async function request(method, url, body, { isForm = false, track = method !== 'GET' } = {}) {
   if (track) { pending++; saveState.status = 'saving'; emit(); }
   try {
     const res = await fetch(`/api${url}`, {
       method,
-      headers: { ...(isForm || body === undefined ? {} : { 'Content-Type': 'application/json' }), 'x-user-id': getUserId() },
+      headers: isForm || body === undefined ? {} : { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
     });
     const ct = res.headers.get('content-type') || '';
     const data = ct.includes('application/json') ? await res.json() : await res.text();
+    if (res.status === 401 && !url.startsWith('/auth/')) authListeners.forEach((l) => l());
     if (!res.ok) throw new Error(data?.error || `Fehler ${res.status}`);
     if (track) { saveState.status = 'saved'; saveState.at = new Date(); }
     return data;
@@ -44,7 +47,7 @@ export const api = {
 
 /** Download über Fetch (mit Benutzer-Header), Dateiname aus Content-Disposition. */
 export async function download(url, fallbackName = 'download') {
-  const res = await fetch(`/api${url}`, { headers: { 'x-user-id': getUserId() } });
+  const res = await fetch(`/api${url}`);
   if (!res.ok) { let msg = `Fehler ${res.status}`; try { msg = (await res.json()).error || msg; } catch { /* */ } throw new Error(msg); }
   const cd = res.headers.get('content-disposition') || '';
   const m = cd.match(/filename\*=UTF-8''([^;]+)/);

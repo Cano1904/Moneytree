@@ -6,20 +6,19 @@ import { useApp } from '../App.jsx';
 
 export default function Settings() {
   const { data, reload } = useLoad('/settings');
-  const users = useLoad('/users');
   const [s, setS] = useState(null);
-  const [newUser, setNewUser] = useState('');
   const [run, busy] = useAction();
   const nav = useNavigate();
-  const { refreshCounts } = useApp();
+  const { refreshCounts, isAdmin, reloadSettings } = useApp();
   useEffect(() => { if (data) setS(data); }, [data]);
   if (!s) return <div className="page muted">Lade …</div>;
+  if (!isAdmin) return <div className="page"><div className="head"><h1>Einstellungen</h1></div><div className="grid g2"><Team s={s} /><Password /></div></div>;
   const set = (k) => (e) => setS({ ...s, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async () => {
     const { ai, ...rest } = s;
     for (const k of ['default_markup', 'min_margin', 'vat_pct', 'followup_days', 'offer_validity_days']) rest[k] = Number(String(rest[k]).replace(',', '.'));
     const r = await run(() => api.put('/settings', rest), 'Einstellungen gespeichert');
-    if (r) { setS(r); reload(); }
+    if (r) { setS(r); reload(); reloadSettings?.(); }
   };
   const F = ({ k, label, type = 'text' }) => <Field label={label}><input type={type} value={s[k] ?? ''} onChange={set(k)} /></Field>;
   return (
@@ -36,13 +35,15 @@ export default function Settings() {
           <Field label="Signatur Angebotsmail"><textarea value={s.signature || ''} onChange={set('signature')} /></Field>
         </div>
         <div className="stack">
+          <Team s={s} onCode={(c) => setS({ ...s, registration_code: c })} />
+          <Password />
           <MobileSetup />
           <div className="card stack">
             <h2>Kalkulation & Ablauf</h2>
             <div className="grid g3">
               {F({ k: 'default_markup', label: 'Standard-Aufschlag %' })}{F({ k: 'min_margin', label: 'Mindestmarge %' })}{F({ k: 'vat_pct', label: 'MwSt. %' })}
               {F({ k: 'followup_days', label: 'Nachfassen nach Tagen' })}{F({ k: 'offer_validity_days', label: 'Angebot gültig (Tage)' })}
-              <Field label="Standardmodus"><select value={s.default_mode} onChange={set('default_mode')}><option value="galabau">Tief- & GaLa-Bau</option><option value="hochbau">Hochbau</option></select></Field>
+              <label className="row" style={{ alignSelf: 'end' }}><input type="checkbox" checked={Boolean(s.show_hochbau)} onChange={set('show_hochbau')} /> Hochbau-Modus anbieten</label>
             </div>
           </div>
           <div className="card stack">
@@ -60,11 +61,6 @@ export default function Settings() {
               <Field label="Gründlichkeit"><select value={s.ai_effort} onChange={set('ai_effort')}><option value="low">schnell</option><option value="medium">ausgewogen</option><option value="high">gründlich</option></select></Field>
             </div>
             <label className="row"><input type="checkbox" checked={s.ai_enabled !== false} onChange={set('ai_enabled')} /> KI verwenden</label>
-          </div>
-          <div className="card stack">
-            <h2>Benutzer</h2>
-            <div className="list">{(users.data || []).map((u) => <div key={u.id} className="row between"><span>{u.name} <span className="muted small">{u.role}</span></span><button className="btn sm" onClick={async () => { await run(() => api.patch(`/users/${u.id}`, { active: u.active ? 0 : 1 })); users.reload(); }}>{u.active ? 'deaktivieren' : 'aktivieren'}</button></div>)}</div>
-            <div className="row"><input style={{ maxWidth: 240 }} value={newUser} onChange={(e) => setNewUser(e.target.value)} placeholder="Name" /><button className="btn" disabled={!newUser.trim()} onClick={async () => { await run(() => api.post('/users', { name: newUser })); setNewUser(''); users.reload(); }}>＋ Benutzer</button></div>
           </div>
           <div className="card stack">
             <h2>Daten</h2>
@@ -95,6 +91,66 @@ function MobileSetup() {
         </ol>
       </div>
       {data && !data.secure && <div className="muted small">Tipp: Für unterwegs (außerhalb des WLANs) den Server über HTTPS erreichbar machen (z. B. Reverse-Proxy oder VPN) und <code>APP_PASSWORD</code> setzen.</div>}
+    </div>
+  );
+}
+
+const ROLE_OPTS = [['innendienst', 'Innendienst'], ['aussendienst', 'Außendienst'], ['admin', 'Admin']];
+
+/** Team: Mitarbeiter (Innen-/Außendienst) verwalten, Firmen-Zugangscode für Registrierung. */
+function Team({ s, onCode }) {
+  const { isAdmin, user } = useApp();
+  const users = useLoad('/users');
+  const [nu, setNu] = useState(null);
+  const [run] = useAction();
+  const patch = async (u, b, msg) => { await run(() => api.patch(`/users/${u.id}`, b), msg); users.reload(); };
+  return (
+    <div className="card stack">
+      <div className="sechead"><h2>Team</h2>{isAdmin && <button className="btn sm" onClick={() => setNu({ name: '', email: '', role: 'innendienst', password: '' })}>＋ Mitarbeiter</button>}</div>
+      {isAdmin && (
+        <div className="callout">
+          Neue Kollegen registrieren sich selbst mit dem <b>Firmen-Zugangscode</b>:
+          <div className="row" style={{ marginTop: 8 }}>
+            <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: '0.2em' }}>{s.registration_code}</span>
+            <button className="btn sm" onClick={async () => { const r = await run(() => api.post('/settings/registration-code'), 'Neuer Code erzeugt – der alte gilt nicht mehr'); if (r) onCode?.(r.registration_code); }}>Neuen Code erzeugen</button>
+          </div>
+        </div>
+      )}
+      <div className="list">{(users.data || []).map((u) => (
+        <div key={u.id} className="row" style={{ opacity: u.active ? 1 : 0.5 }}>
+          <span className="avatar" style={{ width: 32, height: 32 }}>{u.name.split(' ').map((x) => x[0]).slice(0, 2).join('')}</span>
+          <div className="grow"><b>{u.name}</b>{u.id === user.id && <span className="muted small"> (Sie)</span>}<div className="muted small">{u.email}{u.last_login ? ` · zuletzt ${new Date(u.last_login + 'Z').toLocaleDateString('de-DE')}` : ''}</div></div>
+          {isAdmin && u.id !== user.id ? <>
+            <select style={{ width: 140, minHeight: 34, padding: '4px 8px' }} value={u.role} onChange={(e) => patch(u, { role: e.target.value }, 'Rolle geändert')}>{ROLE_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            <button className="btn sm" onClick={() => { const pw = prompt(`Neues Passwort für ${u.name} (mind. 8 Zeichen):`); if (pw) patch(u, { password: pw }, 'Passwort gesetzt'); }}>Passwort</button>
+            <button className="btn sm" onClick={() => patch(u, { active: u.active ? 0 : 1 }, u.active ? 'Deaktiviert' : 'Aktiviert')}>{u.active ? 'Sperren' : 'Freigeben'}</button>
+          </> : <span className="chip">{u.role_label}</span>}
+        </div>
+      ))}</div>
+      {nu && (
+        <div className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
+          <div className="grid g2">
+            <Field label="Name"><input value={nu.name} onChange={(e) => setNu({ ...nu, name: e.target.value })} /></Field>
+            <Field label="E-Mail"><input type="email" value={nu.email} onChange={(e) => setNu({ ...nu, email: e.target.value })} /></Field>
+            <Field label="Rolle"><select value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}>{ROLE_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+            <Field label="Start-Passwort"><input value={nu.password} onChange={(e) => setNu({ ...nu, password: e.target.value })} placeholder="mind. 8 Zeichen" /></Field>
+          </div>
+          <div className="row"><button className="btn primary" onClick={async () => { const r = await run(() => api.post('/users', nu), 'Mitarbeiter angelegt'); if (r) { setNu(null); users.reload(); } }}>Anlegen</button><button className="btn ghost" onClick={() => setNu(null)}>Abbrechen</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Password() {
+  const [f, setF] = useState({ current: '', password: '' });
+  const [run, busy] = useAction();
+  return (
+    <div className="card stack">
+      <h2>Mein Passwort</h2>
+      <Field label="Aktuelles Passwort"><input type="password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
+      <Field label="Neues Passwort"><input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="mind. 8 Zeichen" /></Field>
+      <button className="btn primary" disabled={busy || !f.current || !f.password} onClick={async () => { const r = await run(() => api.post('/auth/password', f), 'Passwort geändert'); if (r) setF({ current: '', password: '' }); }}>Ändern</button>
     </div>
   );
 }

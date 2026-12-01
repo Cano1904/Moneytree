@@ -70,6 +70,7 @@ export default function PositionDrawer({ id, mode, suppliers, onClose, onChanged
             <tr><td>Deckungsbeitrag / ME</td><td className="num">{c.db !== null ? fmtNum(c.db, 2) : '–'} €</td><td>Marge</td><td className="num" style={{ color: c.below_min ? 'var(--red)' : undefined }}>{fmtPct(c.margin_pct)}{c.below_min ? ' ⚠ unter Mindestwert' : ''}</td></tr>
             <tr><td>Positionssumme</td><td className="num"><b>{fmtEUR(c.total)}</b></td><td>DB gesamt</td><td className="num">{fmtEUR(c.db_total)}</td></tr>
           </tbody></table>
+          <Field label="Text im Angebot (erscheint unter der Position)" style={{ marginTop: 10 }}><TextInput value={p.offer_note || ''} onCommit={(v) => save({ offer_note: v || null })} placeholder="z. B. Angeboten: Rechteckpflaster Fabrikat Muster, grau" /></Field>
           {p.price_source && <div className="muted small">Preisquelle: {p.price_source}{p.price_date ? ` · ${fmtDate(p.price_date)}` : ''}</div>}
         </div>
 

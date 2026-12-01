@@ -18,7 +18,8 @@ export default function Project() {
   const { data: p, reload } = useLoad(`/projects/${id}`, [id]);
   const [run] = useAction();
   const nav = useNavigate();
-  const { refreshCounts } = useApp();
+  const { refreshCounts, showHochbau } = useApp();
+  const team = useLoad('/users');
   const patch = async (b) => { await run(() => api.patch(`/projects/${id}`, b)); reload(); refreshCounts?.(); };
   if (!p) return <div className="page muted">Lade …</div>;
   const missing = p.lvs.reduce((s, l) => s + l.totals.missing, 0);
@@ -32,17 +33,21 @@ export default function Project() {
     { id: 'akte', label: 'Projektakte', count: p.documents.length },
     { id: 'verlauf', label: 'Notizen & Verlauf' },
   ];
-  const showDetect = p.detected_mode && p.detected_mode !== p.mode && p.detected_confidence >= 0.6;
+  const showDetect = showHochbau && p.detected_mode && p.detected_mode !== p.mode && p.detected_confidence >= 0.6;
   return (
     <div className="page">
       <div className="head">
         <div>
-          <div className="muted small"><Link to="/projekte">Projekte</Link> › {p.number}</div>
+          <div className="muted small">{p.customer_id ? <Link to={`/kunden/${p.customer_id}`}>{p.customer_name}</Link> : <Link to="/projekte">Projekte</Link>} › {p.number}</div>
           <h1>{p.name}</h1>
           <div className="muted">{p.customer_name || 'ohne Kunde'}{p.contact_name ? ` · ${p.contact_name}` : ''}{p.site ? ` · ${p.site}` : ''}</div>
         </div>
         <div className="row">
-          <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={p.mode} onChange={(m) => patch({ mode: m })} />
+          {showHochbau && <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={p.mode} onChange={(m) => patch({ mode: m })} />}
+          <select style={{ width: 190 }} value={p.owner_id || ''} onChange={(e) => patch({ owner_id: e.target.value ? Number(e.target.value) : null })} title="Verantwortlich">
+            <option value="">Verantwortlich: –</option>
+            {(team.data || []).filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name} ({u.role_label})</option>)}
+          </select>
           <select style={{ width: 200 }} value={p.status} onChange={(e) => patch({ status: e.target.value })}>{PROJECT_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
         </div>
       </div>

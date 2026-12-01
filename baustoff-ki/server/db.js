@@ -121,6 +121,7 @@ export const DEFAULT_SETTINGS = {
   offer_terms: 'Preise zzgl. gesetzlicher MwSt. Lieferung frei Baustelle, sofern nicht anders angegeben. Es gelten unsere AGB.',
   signature: 'Mit freundlichen Grüßen\n\nIhr Verkaufsteam', cover_document_id: null,
   ai_api_key: '', ai_model: 'claude-opus-5-5', ai_effort: 'medium', ai_enabled: true,
+  registration_code: '', show_hochbau: false,
 };
 export function getSettings() {
   const s = { ...DEFAULT_SETTINGS };
@@ -136,5 +137,18 @@ export function audit({ userId = null, projectId = null, entity, entityId = null
   run('INSERT INTO audit_logs (user_id, project_id, entity, entity_id, action, details) VALUES (?,?,?,?,?,?)', userId, projectId, entity, entityId, action, details ? JSON.stringify(details) : null);
 }
 
-// Erstbenutzer
-if (!get('SELECT id FROM users LIMIT 1')) insert('users', { name: 'Admin', role: 'admin' });
+// ---------- Migrationen (bestehende Datenbanken erweitern) ----------
+function addColumn(table, col, def) {
+  if (!all(`PRAGMA table_info(${table})`).some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+}
+addColumn('users', 'password_hash', 'TEXT');
+addColumn('users', 'last_login', 'TEXT');
+addColumn('users', 'phone', 'TEXT');
+addColumn('projects', 'owner_id', 'INTEGER');
+addColumn('lv_positions', 'offer_note', 'TEXT');
+db.exec(`CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, user_agent TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE email IS NOT NULL;`);
+// Alte Platzhalter-Benutzer ohne Passwort können sich nicht anmelden und werden deaktiviert
+run("UPDATE users SET active = 0 WHERE password_hash IS NULL AND name = 'Admin' AND email IS NULL");
+// Firmen-Zugangscode für die Registrierung weiterer Mitarbeiter
+if (!get("SELECT value FROM settings WHERE key = 'registration_code'")) setSettings({ registration_code: Math.random().toString(36).slice(2, 8).toUpperCase() });

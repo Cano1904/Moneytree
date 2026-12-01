@@ -13,7 +13,7 @@ import { textSimilarity, slug } from '../../shared/format.js';
 import { classify } from '../../shared/groups.js';
 
 const r = Router();
-const POS_FIELDS = ['oz', 'title_path', 'short_text', 'long_text', 'qty', 'unit', 'pos_type', 'group_name', 'product_id', 'supplier_id', 'ek', 'discount_pct', 'freight', 'markup_pct', 'markup_source', 'vk_override', 'notes', 'sort'];
+const POS_FIELDS = ['oz', 'title_path', 'short_text', 'long_text', 'qty', 'unit', 'pos_type', 'group_name', 'product_id', 'supplier_id', 'ek', 'discount_pct', 'freight', 'markup_pct', 'markup_source', 'vk_override', 'notes', 'sort', 'offer_note'];
 
 function runChecks(lvId) {
   const lv = get('SELECT l.id, p.mode FROM lvs l JOIN projects p ON p.id = l.project_id WHERE l.id = ?', lvId);
@@ -175,6 +175,30 @@ r.post('/lvs/:id/markup', (req, res) => {
   audit({ userId: uid(req), projectId: lv.project_id, entity: 'lv', entityId: lv.id, action: scope === 'gruppe' ? `Aufschlag Gruppe ${group}` : 'Aufschlag global', details: { markup_pct: Number(m), changed: affected.length, skipped, overwriteManual } });
   advanceProject(lv.project_id, 'kalkulation', uid(req));
   res.json({ changed: affected.map((a) => a.id), skipped });
+});
+
+/** Schnellerfassung: mehrere Preise/Aufschläge/Angebotstexte in einem Schritt (z. B. eingefügte Excel-Spalte). */
+r.post('/lvs/:id/quick', (req, res) => {
+  const lv = must(get('SELECT * FROM lvs WHERE id = ?', req.params.id), 'LV');
+  const items = (req.body.items || []).filter((i) => i && i.id);
+  if (!items.length) throw bad('Keine Werte');
+  const today = new Date().toISOString().slice(0, 10);
+  const changed = tx(() => items.map((i) => {
+    const p = get('SELECT * FROM lv_positions WHERE id = ? AND lv_id = ?', i.id, lv.id);
+    if (!p) return null;
+    const set = {};
+    if ('ek' in i && i.ek !== p.ek) Object.assign(set, { ek: i.ek, price_source: i.ek === null ? null : 'manuell', price_date: today });
+    if ('markup_pct' in i && i.markup_pct !== p.markup_pct) Object.assign(set, { markup_pct: i.markup_pct, markup_source: 'manuell' });
+    if ('offer_note' in i && (i.offer_note || null) !== (p.offer_note || null)) set.offer_note = i.offer_note || null;
+    if (!Object.keys(set).length) return null;
+    update('lv_positions', p.id, set);
+    if (set.ek !== undefined && set.ek !== null) insert('prices', { product_id: p.product_id, supplier_id: p.supplier_id, project_id: lv.project_id, position_id: p.id, text: p.short_text, group_name: p.group_name, price: set.ek, unit: p.unit, qty: p.qty, source: 'manuell' });
+    return { id: p.id, oz: p.oz, ...Object.fromEntries(Object.keys(set).filter((k) => !['price_source', 'price_date', 'markup_source'].includes(k)).map((k) => [k, { from: p[k], to: set[k] }])) };
+  }).filter(Boolean));
+  if (changed.length) audit({ userId: uid(req), projectId: lv.project_id, entity: 'lv', entityId: lv.id, action: 'Schnellerfassung', details: { count: changed.length, oz: changed.map((c) => c.oz).slice(0, 50) } });
+  checkPricesComplete(lv.project_id, uid(req));
+  touchProject(lv.project_id);
+  res.json({ changed: changed.map((c) => c.id) });
 });
 
 r.post('/lvs/:id/check', (req, res) => {

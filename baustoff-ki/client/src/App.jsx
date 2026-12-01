@@ -1,10 +1,14 @@
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
-import { onSaveState } from './api.js';
+import { api, onAuthRequired, onSaveState } from './api.js';
 import { Seg, useLoad, useIsMobile } from './components/ui.jsx';
+import Icon from './components/Icon.jsx';
 import More from './pages/More.jsx';
+import Auth from './pages/Auth.jsx';
 import { MODES } from '../../shared/groups.js';
 import Dashboard from './pages/Dashboard.jsx';
+import Customers from './pages/Customers.jsx';
+import Customer from './pages/Customer.jsx';
 import Projects from './pages/Projects.jsx';
 import Project from './pages/Project.jsx';
 import Suppliers from './pages/Suppliers.jsx';
@@ -20,64 +24,94 @@ import Settings from './pages/Settings.jsx';
 const AppCtx = createContext({});
 export const useApp = () => useContext(AppCtx);
 const ls = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } } };
+export const initials = (n = '') => n.split(/\s+/).filter(Boolean).slice(0, 2).map((x) => x[0].toUpperCase()).join('') || '?';
 
 function SaveIndicator() {
   const [s, setS] = useState({ status: 'idle' });
   useEffect(() => onSaveState(setS), []);
-  const txt = { idle: '', saving: '● speichert …', saved: `✓ gespeichert ${s.at ? s.at.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : ''}`, error: '⚠ nicht gespeichert' }[s.status];
-  return <div className="savestate" style={{ color: s.status === 'error' ? 'var(--red)' : undefined }}>{txt}</div>;
+  if (s.status === 'idle') return null;
+  const txt = { saving: 'speichert …', saved: `gespeichert ${s.at ? s.at.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : ''}`, error: 'nicht gespeichert' }[s.status];
+  return <div className={`savestate ${s.status}`}>{s.status === 'saved' && <Icon name="check" size={14} />}{txt}</div>;
 }
 
+/** Anmelde-Schranke: ohne Konto/Sitzung erscheint zuerst Login bzw. Registrierung. */
 export default function App() {
+  const [auth, setAuth] = useState(null);
+  const check = useCallback(() => api.get('/auth/status').then(setAuth).catch(() => setAuth({ user: null, firstUser: false })), []);
+  useEffect(() => { check(); }, [check]);
+  useEffect(() => onAuthRequired(() => setAuth((a) => ({ ...(a || {}), user: null }))), []);
+  if (!auth) return <div className="splash"><span className="brand-mark"><Icon name="layers" size={22} /></span></div>;
+  if (!auth.user) return <Auth status={auth} onDone={(user) => setAuth({ ...auth, user, firstUser: false })} />;
+  return <Shell user={auth.user} onLogout={async () => { await api.post('/auth/logout').catch(() => {}); setAuth({ ...auth, user: null }); }} />;
+}
+
+function Shell({ user, onLogout }) {
   const [mode, setModeState] = useState(ls.get('mode', 'galabau'));
   const [theme, setTheme] = useState(ls.get('theme', 'light'));
-  const [userId, setUserId] = useState(ls.get('userId', ''));
   const [q, setQ] = useState('');
+  const [menu, setMenu] = useState(false);
   const nav = useNavigate();
-  const users = useLoad('/users');
   const dash = useLoad('/dashboard');
+  const settings = useLoad('/settings');
+  const isMobile = useIsMobile();
+  const showHochbau = Boolean(settings.data?.show_hochbau);
   useEffect(() => { document.documentElement.dataset.theme = theme; ls.set('theme', theme); }, [theme]);
-  useEffect(() => { if (!userId && users.data?.length) { setUserId(String(users.data[0].id)); ls.set('userId', String(users.data[0].id)); } }, [users.data, userId]);
+  useEffect(() => { if (settings.data && !showHochbau && mode !== 'galabau') { setModeState('galabau'); ls.set('mode', 'galabau'); } }, [settings.data, showHochbau, mode]);
   const setMode = (m) => { setModeState(m); ls.set('mode', m); };
   const counts = dash.data ? { req: dash.data.openRequests.filter((r) => ['angefragt', 'ausstehend', 'rueckfrage'].includes(r.status)).length, fu: dash.data.followups.today.length + dash.data.followups.overdue.length } : {};
-  const isMobile = useIsMobile();
-  const changeUser = (v) => { setUserId(v); ls.set('userId', v); };
-  const ctx = { mode, setMode, userId, setUserId: changeUser, users: users.data || [], refreshCounts: dash.reload, theme, setTheme, isMobile, counts };
-  const link = (to, ico, label, cnt) => <NavLink to={to} end={to === '/'}>{ico}<span>{label}</span>{cnt ? <b className="cnt">{cnt}</b> : null}</NavLink>;
+  const ctx = { mode, setMode, user, isAdmin: user.role === 'admin', showHochbau, reloadSettings: settings.reload, refreshCounts: dash.reload, theme, setTheme, isMobile, counts, onLogout };
+  const link = (to, icon, label, cnt) => <NavLink to={to} end={to === '/'}><Icon name={icon} /><span>{label}</span>{cnt ? <b className="cnt">{cnt}</b> : null}</NavLink>;
   return (
     <AppCtx.Provider value={ctx}>
       <div className="app">
         <nav className="side">
-          <div className="logo"><i>▲</i><b>Baustoff-KI</b></div>
-          {link('/', '🏠', 'Dashboard')}
-          {link('/projekte', '📁', 'Projekte & Akten')}
-          {link('/anfragen', '✉️', 'Lieferantenanfragen', counts.req)}
-          {link('/wiedervorlagen', '⏰', 'Wiedervorlagen', counts.fu)}
+          <div className="brand brand-light"><span className="brand-mark"><Icon name="layers" size={18} /></span><b>Baustoff-KI</b></div>
+          <button className="btn primary side-cta" onClick={() => nav('/kunden?neu=1')}><Icon name="plus" /><span>Neues LV</span></button>
+          <div className="sec">Arbeit</div>
+          {link('/', 'home', 'Übersicht')}
+          {link('/kunden', 'users', 'Kunden')}
+          {link('/projekte', 'folder', 'Projekte & LVs')}
+          {link('/anfragen', 'mail', 'Lieferantenanfragen', counts.req)}
+          {link('/wiedervorlagen', 'clock', 'Nachfassen', counts.fu)}
           <div className="sec">Werkzeuge</div>
-          {link('/plan', '📐', 'Plan analysieren')}
-          {link('/rechner', '🧮', 'Material-Rechner')}
+          {link('/plan', 'ruler', 'Plan analysieren')}
+          {link('/rechner', 'calc', 'Material-Rechner')}
           <div className="sec">Stammdaten</div>
-          {link('/lieferanten', '🚚', 'Lieferanten')}
-          {link('/wissen', '📚', 'Produkte & Wissen')}
-          {link('/preise', '📈', 'Preishistorie')}
-          {link('/einstellungen', '⚙️', 'Einstellungen')}
+          {link('/lieferanten', 'truck', 'Lieferanten')}
+          {link('/wissen', 'book', 'Produkte & Wissen')}
+          {link('/preise', 'chart', 'Preishistorie')}
+          {link('/einstellungen', 'settings', 'Einstellungen')}
+          <div className="side-user">
+            <span className="avatar">{initials(user.name)}</span>
+            <span className="grow"><b>{user.name}</b><small>{user.role_label}</small></span>
+            <button className="iconbtn" title="Abmelden" onClick={onLogout}><Icon name="logout" /></button>
+          </div>
         </nav>
         <div className="main">
           <header className="top">
             <form className="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/suche?q=${encodeURIComponent(q.trim())}`); }}>
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isMobile ? '🔍 Suchen …' : '🔍 Suche: „alle LVs von Kunde Müller“, „Projekte mit Kalksandstein“, „Objektpreise für Pflaster“ …'} />
+              <Icon name="search" className="search-ico" />
+              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isMobile ? 'Suchen …' : 'Suchen: Kunde, Projekt, Produkt – z. B. „alle LVs von Kunde Müller“'} />
             </form>
-            {isMobile ? <button className="btn ghost" onClick={() => setMode(mode === 'galabau' ? 'hochbau' : 'galabau')} title="Modus wechseln"><b>{MODES[mode].short}</b></button> : <>
-              <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.short }))} value={mode} onChange={setMode} />
-              <SaveIndicator />
-              <select style={{ width: 150 }} value={userId} onChange={(e) => changeUser(e.target.value)} title="Benutzer">
-                {(users.data || []).filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>👤 {u.name}</option>)}
-              </select>
-              <button className="btn ghost" title="Hell/Dunkel" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀️' : '🌙'}</button>
-            </>}
+            <SaveIndicator />
+            {showHochbau && !isMobile && <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.short }))} value={mode} onChange={setMode} />}
+            {!isMobile && <button className="iconbtn" title="Hell/Dunkel" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>}
+            <div className="usermenu">
+              <button className="avatar-btn" onClick={() => setMenu(!menu)} title={user.name}><span className="avatar">{initials(user.name)}</span>{!isMobile && <span className="um-name">{user.name.split(' ')[0]}</span>}</button>
+              {menu && (
+                <div className="um-pop" onMouseLeave={() => setMenu(false)}>
+                  <div className="um-head"><b>{user.name}</b><small>{user.email} · {user.role_label}</small></div>
+                  <button onClick={() => { setMenu(false); nav('/einstellungen'); }}><Icon name="settings" /> Einstellungen</button>
+                  <button onClick={() => { setMenu(false); setTheme(theme === 'dark' ? 'light' : 'dark'); }}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /> {theme === 'dark' ? 'Helles Design' : 'Dunkles Design'}</button>
+                  <button onClick={onLogout}><Icon name="logout" /> Abmelden</button>
+                </div>
+              )}
+            </div>
           </header>
           <Routes>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/kunden" element={<Customers />} />
+            <Route path="/kunden/:id" element={<Customer />} />
             <Route path="/projekte" element={<Projects />} />
             <Route path="/projekte/:id" element={<Project />} />
             <Route path="/anfragen" element={<Requests />} />
@@ -96,15 +130,14 @@ export default function App() {
         </div>
         {isMobile && (
           <nav className="bottomnav">
-            <NavLink to="/" end><i>🏠</i>Start</NavLink>
-            <NavLink to="/projekte"><i>📁</i>Projekte</NavLink>
-            <NavLink to="/anfragen"><i>✉️</i>Anfragen{counts.req ? <b className="cnt">{counts.req}</b> : null}</NavLink>
-            <NavLink to="/wiedervorlagen"><i>⏰</i>Nachfassen{counts.fu ? <b className="cnt">{counts.fu}</b> : null}</NavLink>
-            <NavLink to="/mehr"><i>☰</i>Mehr</NavLink>
+            <NavLink to="/" end><Icon name="home" size={22} />Start</NavLink>
+            <NavLink to="/kunden"><Icon name="users" size={22} />Kunden</NavLink>
+            <NavLink to="/projekte"><Icon name="folder" size={22} />LVs</NavLink>
+            <NavLink to="/wiedervorlagen"><Icon name="clock" size={22} />Nachfassen{counts.fu ? <b className="cnt">{counts.fu}</b> : null}</NavLink>
+            <NavLink to="/mehr"><Icon name="menu" size={22} />Mehr</NavLink>
           </nav>
         )}
       </div>
     </AppCtx.Provider>
   );
 }
-

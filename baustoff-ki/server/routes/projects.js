@@ -13,9 +13,47 @@ export const fixName = (f) => Buffer.from(f.originalname, 'latin1').toString('ut
 const r = Router();
 
 // ---------- Kunden ----------
+// Wert eines Projekts: letztes Angebot, sonst aktuelle Kalkulation aller LVs
+const projectValue = (p) => (p.offer_net !== null && p.offer_net !== undefined ? p.offer_net : projectTotals(p.id).net);
+const CUSTOMER_PROJECTS = `SELECT p.*, u.name owner_name,
+    (SELECT total_net FROM offers o WHERE o.project_id = p.id ORDER BY version DESC LIMIT 1) offer_net,
+    (SELECT status FROM offers o WHERE o.project_id = p.id ORDER BY version DESC LIMIT 1) offer_status,
+    (SELECT COUNT(*) FROM lvs l WHERE l.project_id = p.id) lv_count
+  FROM projects p LEFT JOIN users u ON u.id = p.owner_id`;
+function customerStats(projects) {
+  const st = { running: 0, won: 0, lost: 0, revenue: 0, pipeline: 0, lvs: 0, last: null };
+  for (const p of projects) {
+    const v = projectValue(p);
+    p.value = v;
+    st.lvs += p.lv_count;
+    if (p.status === 'auftrag') { st.won++; st.revenue += v; } else if (p.status === 'verloren') st.lost++; else { st.running++; st.pipeline += v; }
+    if (!st.last || p.updated_at > st.last) st.last = p.updated_at;
+  }
+  const decided = st.won + st.lost;
+  st.win_rate = decided ? Math.round((st.won / decided) * 100) : null;
+  return st;
+}
+
 r.get('/customers', (req, res) => {
   const q = `%${req.query.q || ''}%`;
-  res.json(all(`SELECT c.*, (SELECT COUNT(*) FROM projects p WHERE p.customer_id = c.id) projects FROM customers c WHERE c.name LIKE ? OR c.contact LIKE ? ORDER BY c.name LIMIT 200`, q, q));
+  const customers = all('SELECT * FROM customers WHERE name LIKE ? OR contact LIKE ? OR email LIKE ? ORDER BY name LIMIT 500', q, q, q);
+  const projects = all(`${CUSTOMER_PROJECTS} WHERE p.customer_id IS NOT NULL`);
+  for (const c of customers) c.stats = customerStats(projects.filter((p) => p.customer_id === c.id));
+  if (req.query.sort === 'umsatz') customers.sort((a, b) => b.stats.revenue + b.stats.pipeline - (a.stats.revenue + a.stats.pipeline));
+  res.json(customers);
+});
+r.get('/customers/:id', (req, res) => {
+  const c = must(get('SELECT * FROM customers WHERE id = ?', req.params.id), 'Kunde');
+  const s = getSettings();
+  c.projects = all(`${CUSTOMER_PROJECTS} WHERE p.customer_id = ? ORDER BY p.updated_at DESC`, c.id);
+  c.stats = customerStats(c.projects);
+  for (const p of c.projects) {
+    p.lvs = all('SELECT id, name, format, created_at FROM lvs WHERE project_id = ? ORDER BY id', p.id).map((lv) => {
+      const mm = get('SELECT min_margin FROM lvs WHERE id = ?', lv.id).min_margin ?? s.min_margin;
+      return { ...lv, totals: calcTotals(loadPositions(lv.id, mm), { minMargin: mm, vatPct: s.vat_pct }) };
+    });
+  }
+  res.json(c);
 });
 r.post('/customers', (req, res) => {
   if (!req.body.name?.trim()) throw bad('Name fehlt');
@@ -44,10 +82,11 @@ r.get('/projects', (req, res) => {
   if (req.query.status) { where.push('p.status = ?'); p.push(req.query.status); }
   if (req.query.customer_id) { where.push('p.customer_id = ?'); p.push(req.query.customer_id); }
   if (req.query.q) { where.push('(p.name LIKE ? OR p.number LIKE ? OR c.name LIKE ?)'); p.push(...Array(3).fill(`%${req.query.q}%`)); }
-  const rows = all(`SELECT p.*, c.name customer_name,
+  if (req.query.mine) { where.push('p.owner_id = ?'); p.push(uid(req)); }
+  const rows = all(`SELECT p.*, c.name customer_name, u.name owner_name,
       (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND x.pos_type != 'T' AND x.ek IS NULL) missing_prices,
       (SELECT MIN(due_date) FROM followups f WHERE f.project_id = p.id AND f.status = 'offen') next_followup
-    FROM projects p LEFT JOIN customers c ON c.id = p.customer_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY p.updated_at DESC LIMIT ${Number(req.query.limit) || 300}`, ...p);
+    FROM projects p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.owner_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY p.updated_at DESC LIMIT ${Number(req.query.limit) || 300}`, ...p);
   if (req.query.totals) for (const row of rows) row.totals = projectTotals(row.id);
   res.json(rows);
 });
@@ -63,14 +102,14 @@ r.post('/projects', (req, res) => {
   const seq = (get(`SELECT COUNT(*) n FROM projects WHERE number LIKE ?`, `P-${year}-%`).n || 0) + 1;
   const id = insert('projects', {
     number: b.number || `P-${year}-${String(seq).padStart(4, '0')}`, name: b.name.trim(), customer_id: customerId, contact_name: b.contact_name, contact_email: b.contact_email,
-    contact_phone: b.contact_phone, site: b.site, mode: b.mode === 'hochbau' ? 'hochbau' : 'galabau', due_date: b.due_date, notes: b.notes, created_by: uid(req),
+    contact_phone: b.contact_phone, site: b.site, mode: b.mode === 'hochbau' ? 'hochbau' : 'galabau', due_date: b.due_date, notes: b.notes, created_by: uid(req), owner_id: b.owner_id || uid(req),
   });
   audit({ userId: uid(req), projectId: id, entity: 'project', entityId: id, action: 'angelegt' });
   res.json(get('SELECT * FROM projects WHERE id = ?', id));
 });
 
 r.get('/projects/:id', (req, res) => {
-  const p = must(get('SELECT p.*, c.name customer_name, c.email customer_email, c.phone customer_phone, c.address customer_address, c.contact customer_contact FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE p.id = ?', req.params.id), 'Projekt');
+  const p = must(get('SELECT p.*, (SELECT name FROM users WHERE id = p.owner_id) owner_name, c.name customer_name, c.email customer_email, c.phone customer_phone, c.address customer_address, c.contact customer_contact FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE p.id = ?', req.params.id), 'Projekt');
   const s = getSettings();
   p.lvs = all('SELECT id, name, format, parse_method, source_document_id, global_markup, min_margin, created_at FROM lvs WHERE project_id = ? ORDER BY id', p.id)
     .map((lv) => ({ ...lv, totals: calcTotals(loadPositions(lv.id, lv.min_margin ?? s.min_margin), { minMargin: lv.min_margin ?? s.min_margin, vatPct: s.vat_pct }) }));
@@ -91,7 +130,7 @@ r.patch('/projects/:id', (req, res) => {
   if (b.customer_name !== undefined && !b.customer_id) {
     b.customer_id = b.customer_name.trim() ? get('SELECT id FROM customers WHERE name = ?', b.customer_name.trim())?.id || insert('customers', { name: b.customer_name.trim() }) : null;
   }
-  update('projects', p.id, b, ['name', 'number', 'customer_id', 'contact_name', 'contact_email', 'contact_phone', 'site', 'mode', 'status', 'due_date', 'notes', 'cover_document_id']);
+  update('projects', p.id, b, ['name', 'number', 'customer_id', 'contact_name', 'contact_email', 'contact_phone', 'site', 'mode', 'status', 'due_date', 'notes', 'cover_document_id', 'owner_id']);
   if (b.status && b.status !== p.status) {
     run('UPDATE projects SET status_changed_at = CURRENT_TIMESTAMP WHERE id = ?', p.id);
     audit({ userId: uid(req), projectId: p.id, entity: 'project', entityId: p.id, action: 'status', details: { from: p.status, to: b.status } });

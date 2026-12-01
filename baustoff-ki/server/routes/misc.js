@@ -3,6 +3,7 @@ import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, all, get, insert, update, run, tx, audit, parseJsonCols, getSettings, setSettings, DATA_DIR } from '../db.js';
+import { ROLES, requireAdmin, hashPassword, checkPassword } from '../auth.js';
 import { saveDocument, readDocument, uid, must, bad, sendFile, todayIso, touchProject, lanAddresses } from '../util.js';
 import QRCode from 'qrcode';
 import { upload, fixName } from './projects.js';
@@ -108,14 +109,14 @@ r.get('/search', (req, res) => {
 });
 
 // ---------- Einstellungen & Benutzer ----------
-const maskKey = (s) => ({ ...s, ai_api_key: s.ai_api_key ? `••••${String(s.ai_api_key).slice(-4)}` : '' });
-r.get('/settings', (req, res) => res.json({ ...maskKey(getSettings()), ai: aiStatus() }));
-r.put('/settings', (req, res) => {
+const maskKey = (s, req) => ({ ...s, ai_api_key: s.ai_api_key ? `••••${String(s.ai_api_key).slice(-4)}` : '', registration_code: req.user?.role === 'admin' ? s.registration_code : undefined });
+r.get('/settings', (req, res) => res.json({ ...maskKey(getSettings(), req), ai: aiStatus() }));
+r.put('/settings', requireAdmin, (req, res) => {
   const b = { ...req.body };
   if (typeof b.ai_api_key === 'string' && b.ai_api_key.startsWith('••••')) delete b.ai_api_key;
   setSettings(b);
   audit({ userId: uid(req), entity: 'settings', action: 'geändert', details: { keys: Object.keys(b).filter((k) => k !== 'ai_api_key') } });
-  res.json({ ...maskKey(getSettings()), ai: aiStatus() });
+  res.json({ ...maskKey(getSettings(), req), ai: aiStatus() });
 });
 r.post('/settings/cover', upload.single('file'), (req, res) => {
   if (!req.file) throw bad('Keine Datei');
@@ -135,9 +136,32 @@ r.get('/mobile-info', async (req, res) => {
   res.json({ urls, qr, secure: req.protocol === 'https' });
 });
 
-r.get('/users', (req, res) => res.json(all('SELECT * FROM users ORDER BY active DESC, name')));
-r.post('/users', (req, res) => { if (!req.body.name?.trim()) throw bad('Name fehlt'); res.json({ id: insert('users', { name: req.body.name.trim(), email: req.body.email, role: req.body.role || 'mitarbeiter' }) }); });
-r.patch('/users/:id', (req, res) => { update('users', req.params.id, req.body, ['name', 'email', 'role', 'active']); res.json({ ok: true }); });
+r.get('/users', (req, res) => res.json(all('SELECT id, name, email, role, active, phone, last_login, created_at FROM users WHERE password_hash IS NOT NULL ORDER BY active DESC, name').map((u) => ({ ...u, role_label: ROLES[u.role] || u.role }))));
+r.post('/users', requireAdmin, (req, res) => {
+  const b = req.body;
+  if (!b.name?.trim() || !b.email?.trim()) throw bad('Name und E-Mail erforderlich');
+  checkPassword(b.password);
+  if (get('SELECT id FROM users WHERE lower(email) = ?', b.email.trim().toLowerCase())) throw bad('E-Mail bereits vergeben');
+  const id = insert('users', { name: b.name.trim(), email: b.email.trim().toLowerCase(), role: ROLES[b.role] ? b.role : 'innendienst', phone: b.phone, password_hash: hashPassword(b.password), active: 1 });
+  audit({ userId: uid(req), entity: 'user', entityId: id, action: 'Benutzer angelegt' });
+  res.json({ id });
+});
+r.patch('/users/:id', (req, res) => {
+  const self = Number(req.params.id) === req.user.id;
+  if (!self && req.user.role !== 'admin') throw bad('Nur Administratoren können andere Benutzer ändern');
+  const b = { ...req.body };
+  if (Number(req.params.id) === req.user.id && (b.active === 0 || (b.role && b.role !== 'admin' && req.user.role === 'admin'))) throw bad('Eigenes Admin-Konto kann nicht deaktiviert oder herabgestuft werden');
+  if (b.role && !ROLES[b.role]) throw bad('Unbekannte Rolle');
+  if (b.password) { checkPassword(b.password); b.password_hash = hashPassword(b.password); }
+  update('users', req.params.id, b, req.user.role === 'admin' ? ['name', 'email', 'role', 'active', 'phone', 'password_hash'] : ['name', 'phone']);
+  if (b.active === 0) run('DELETE FROM sessions WHERE user_id = ?', req.params.id);
+  res.json({ ok: true });
+});
+r.post('/settings/registration-code', requireAdmin, (req, res) => {
+  const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+  setSettings({ registration_code: code });
+  res.json({ registration_code: code });
+});
 
 // ---------- Produkte ----------
 r.get('/products', (req, res) => {
@@ -289,13 +313,34 @@ r.post('/demo', async (req, res) => {
     const rows = all('SELECT * FROM lv_positions WHERE lv_id = ?', lvId).map(parseJsonCols);
     const chk = checkLv(rows, { mode: 'galabau' });
     tx(() => { for (const p of chk.positions) run('UPDATE lv_positions SET flags = ? WHERE id = ?', JSON.stringify(p.flags), p.id); run('UPDATE lvs SET issues = ? WHERE id = ?', JSON.stringify(chk.lvIssues), lvId); });
-    run("UPDATE projects SET status = 'lv_analysiert' WHERE id = ?", pid);
+    run("UPDATE projects SET status = 'lv_analysiert', owner_id = ? WHERE id = ?", uid(req), pid);
+  }
+  // Weitere GaLaBau-Kunden mit laufenden, gewonnenen und verlorenen LVs (Basis: Beispiel-GAEB), damit Kundenübersicht & Umsatz sichtbar sind
+  const gaeb = path.resolve(import.meta.dirname, '..', '..', 'samples', 'Beispiel-LV_Aussenanlagen.x83');
+  if (fs.existsSync(gaeb)) {
+    const xml = fs.readFileSync(gaeb);
+    const parsed = await analyzeLv({ buf: xml, filename: 'demo.x83', mime: 'application/xml', mode: 'galabau', useAi: false });
+    const demo = [
+      ['Grünwerk GaLaBau GmbH (Demo)', 'Frau Schneider', '0711 445566', [['Wohnpark Am Weinberg – Außenanlagen', 'auftrag', 1.0], ['Privatgarten Familie Roth', 'auftrag', 0.35], ['Firmenparkplatz Logistikzentrum', 'kalkulation', 1.6]]],
+      ['Müller Garten- und Landschaftsbau (Demo)', 'Herr Müller', '089 123987', [['Schulhof Grundschule Nord', 'versendet', 1.2], ['Spielplatz Stadtpark', 'verloren', 0.8], ['Terrasse & Zuwegung Villa Sommer', 'auftrag', 0.5]]],
+      ['Stadtwerke Lindau – Tiefbau (Demo)', 'Herr Kaya', '08382 7001', [['Gehwegerneuerung Bahnhofstraße', 'anfrage_laeuft', 2.1]]],
+    ];
+    let k = 0;
+    for (const [name, contact, phone, projects] of demo) {
+      const cid = insert('customers', { name, contact, phone, email: `${contact.split(' ')[1].toLowerCase()}@demo.example` });
+      for (const [pname, status, factor] of projects) {
+        const ppid = insert('projects', { number: `P-DEMO-${++k}`, name: `${pname} (Demo)`, customer_id: cid, contact_name: contact, mode: 'galabau', status, owner_id: uid(req), created_by: uid(req) });
+        const lid = createLv({ projectId: ppid, name: 'LV Außenanlagen', format: 'manuell', parseMethod: 'demo', parseInfo: {}, positions: parsed.positions.map((p) => ({ ...p, qty: p.qty === null ? null : Math.round(p.qty * factor * 10) / 10, layout: null })), userId: uid(req) });
+        const pos = all('SELECT id, short_text FROM lv_positions WHERE lv_id = ? ORDER BY sort', lid);
+        tx(() => pos.forEach((p, i) => { if (status !== 'anfrage_laeuft' || i % 2) run('UPDATE lv_positions SET ek = ?, markup_pct = 12, price_source = ? WHERE id = ?', Math.round((6 + ((i * 7.3) % 40)) * 100) / 100, 'demo', p.id); }));
+      }
+    }
   }
   audit({ userId: uid(req), entity: 'demo', action: 'Demo-Daten geladen' });
   res.json({ ok: true, project_id: pid });
 });
 
-r.get('/backup', (req, res) => {
+r.get('/backup', requireAdmin, (req, res) => {
   const file = path.join(DATA_DIR, `backup-${Date.now()}.sqlite`);
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
   const buf = fs.readFileSync(file);
