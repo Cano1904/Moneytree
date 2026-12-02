@@ -1,4 +1,4 @@
-# Baustoff-KI – LV- & Kalkulations-Arbeitsplatz für den Baustoffhandel
+# Emca – LV- & Kalkulations-Arbeitsplatz für den Baustoffhandel
 
 Web-App, die den Angebotsprozess im Baustoffhandel bündelt und weitgehend automatisiert:
 
@@ -41,7 +41,7 @@ Beim ersten Aufruf richtet die erste Person das **Firmenkonto** ein und wird Adm
 
 ## iPhone-App
 
-Baustoff-KI ist als **installierbare Web-App (PWA)** gebaut – kein App Store, kein Mac nötig:
+Emca ist als **installierbare Web-App (PWA)** gebaut – kein App Store, kein Mac nötig:
 
 1. Server starten (`npm start`); in der Konsole steht die WLAN-Adresse, z. B. `http://192.168.1.20:3000`.
 2. Auf dem iPhone (im selben WLAN) unter **Einstellungen → iPhone-App einrichten** den QR-Code scannen oder die Adresse in **Safari** öffnen.

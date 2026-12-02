@@ -35,7 +35,7 @@ app.use((err, req, res, _next) => {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(import.meta.filename)) {
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, () => {
-    console.log(`Baustoff-KI läuft auf http://localhost:${port}`);
+    console.log(`Emca läuft auf http://localhost:${port}`);
     for (const ip of lanAddresses()) console.log(`  im WLAN (z. B. iPhone): http://${ip}:${port}`);
   });
 }

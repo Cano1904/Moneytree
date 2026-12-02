@@ -124,4 +124,4 @@ dotnet run --project server/Glasscore.Server -- --port 27015
 
 ## Weitere Projekte in diesem Repository
 
-* [`baustoff-ki/`](baustoff-ki/README.md) – KI-LV- & Kalkulations-Arbeitsplatz für den Baustoffhandel (LV-Analyse, Lieferantenanfragen, Kalkulation, Angebots-PDF, Projektakte, Nachfassen, Plananalyse).
+* [`baustoff-ki/`](baustoff-ki/README.md) – **Emca**: KI-LV- & Kalkulations-Arbeitsplatz für den Baustoffhandel (LV-Analyse, Lieferantenanfragen, Kalkulation, Angebots-PDF, Projektakte, Nachfassen, Plananalyse).

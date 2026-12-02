@@ -65,7 +65,7 @@ function Shell({ user, onLogout }) {
     <AppCtx.Provider value={ctx}>
       <div className="app">
         <nav className="side">
-          <div className="brand brand-light"><span className="brand-mark"><Icon name="layers" size={18} /></span><b>Baustoff-KI</b></div>
+          <div className="brand brand-light"><span className="brand-mark"><Icon name="layers" size={18} /></span><b>Emca</b></div>
           <button className="btn primary side-cta" onClick={() => nav('/kunden?neu=1')}><Icon name="plus" /><span>Neues LV</span></button>
           <div className="sec">Arbeit</div>
           {link('/', 'home', 'Übersicht')}

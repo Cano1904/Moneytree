@@ -345,7 +345,7 @@ r.get('/backup', requireAdmin, (req, res) => {
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
   const buf = fs.readFileSync(file);
   fs.unlinkSync(file);
-  sendFile(res, buf, `baustoff-ki-backup-${todayIso()}.sqlite`, 'application/x-sqlite3');
+  sendFile(res, buf, `emca-backup-${todayIso()}.sqlite`, 'application/x-sqlite3');
 });
 
 export default r;

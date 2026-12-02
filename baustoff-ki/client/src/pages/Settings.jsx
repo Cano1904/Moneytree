@@ -87,7 +87,7 @@ function MobileSetup() {
           <li>iPhone im selben WLAN wie dieser Rechner.</li>
           <li>QR-Code mit der Kamera scannen oder in Safari öffnen:<br />{(data?.urls || []).map((u) => <b key={u} style={{ display: 'block' }}>{u}</b>)}{data && !data.urls.length && <span className="muted">keine Netzwerkadresse gefunden</span>}</li>
           <li>In Safari <b>Teilen</b> (□↑) → <b>„Zum Home-Bildschirm“</b>.</li>
-          <li>Baustoff-KI startet dann wie eine App – mit Kamera-Upload für LVs, Lieferantenangebote und Pläne.</li>
+          <li>Emca startet dann wie eine App – mit Kamera-Upload für LVs, Lieferantenangebote und Pläne.</li>
         </ol>
       </div>
       {data && !data.secure && <div className="muted small">Tipp: Für unterwegs (außerhalb des WLANs) den Server über HTTPS erreichbar machen (z. B. Reverse-Proxy oder VPN).</div>}

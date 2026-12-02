@@ -40,7 +40,7 @@ export default function More() {
             <li>Unten auf <b>Teilen</b> (□↑) tippen</li>
             <li><b>„Zum Home-Bildschirm“</b> wählen → „Hinzufügen“</li>
           </ol>
-          <div className="small muted" style={{ marginTop: 6 }}>Danach startet Baustoff-KI wie eine App im Vollbild.</div>
+          <div className="small muted" style={{ marginTop: 6 }}>Danach startet Emca wie eine App im Vollbild.</div>
         </div>
       )}
     </div>
