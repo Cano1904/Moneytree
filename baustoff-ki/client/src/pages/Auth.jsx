@@ -23,7 +23,7 @@ export default function Auth({ status, onDone }) {
     <div className="auth">
       <div className="auth-visual" style={{ backgroundImage: 'url(/img/login-hero.jpg)' }}>
         <div className="auth-visual-inner">
-          <div className="brand brand-light"><span className="brand-mark"><Icon name="layers" size={20} /></span>Emca</div>
+          <div className="brand brand-light"><img className="brand-mark" src="/icon.svg" alt="" />Emca</div>
           <div>
             <h1>Vom Leistungsverzeichnis zum fertigen Angebot – in Minuten statt Tagen.</h1>
             <ul className="auth-points">
@@ -37,7 +37,7 @@ export default function Auth({ status, onDone }) {
       </div>
       <div className="auth-panel">
         <form className="auth-card" onSubmit={submit}>
-          <div className="brand"><span className="brand-mark"><Icon name="layers" size={20} /></span>Emca</div>
+          <div className="brand"><img className="brand-mark" src="/icon.svg" alt="" />Emca</div>
           <h2>{tab === 'login' ? 'Willkommen zurück' : status.firstUser ? 'Firmenkonto einrichten' : 'Konto erstellen'}</h2>
           <p className="muted">{tab === 'login' ? `Melden Sie sich an, um mit ${status.company || 'Ihrem Team'} zu arbeiten.` : status.firstUser ? 'Sie sind die erste Person – Ihr Konto wird Administrator.' : 'Für die Registrierung benötigen Sie den Firmen-Zugangscode von Ihrem Administrator.'}</p>
           {!status.firstUser && (

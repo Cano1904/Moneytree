@@ -40,7 +40,7 @@ export default function App() {
   const check = useCallback(() => api.get('/auth/status').then(setAuth).catch(() => setAuth({ user: null, firstUser: false })), []);
   useEffect(() => { check(); }, [check]);
   useEffect(() => onAuthRequired(() => setAuth((a) => ({ ...(a || {}), user: null }))), []);
-  if (!auth) return <div className="splash"><span className="brand-mark"><Icon name="layers" size={22} /></span></div>;
+  if (!auth) return <div className="splash"><img className="brand-mark" src="/icon.svg" alt="" /></div>;
   if (!auth.user) return <Auth status={auth} onDone={(user) => setAuth({ ...auth, user, firstUser: false })} />;
   return <Shell user={auth.user} onLogout={async () => { await api.post('/auth/logout').catch(() => {}); setAuth({ ...auth, user: null }); }} />;
 }
@@ -65,7 +65,7 @@ function Shell({ user, onLogout }) {
     <AppCtx.Provider value={ctx}>
       <div className="app">
         <nav className="side">
-          <div className="brand brand-light"><span className="brand-mark"><Icon name="layers" size={18} /></span><b>Emca</b></div>
+          <div className="brand brand-light"><img className="brand-mark" src="/icon.svg" alt="" /><b>Emca</b></div>
           <button className="btn primary side-cta" onClick={() => nav('/kunden?neu=1')}><Icon name="plus" /><span>Neues LV</span></button>
           <div className="sec">Arbeit</div>
           {link('/', 'home', 'Übersicht')}
