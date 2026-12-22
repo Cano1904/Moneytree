@@ -12,7 +12,10 @@ import { HttpError, lanAddresses } from './util.js';
 import { authRouter, loadUser, requireAuth } from './auth.js';
 
 export const app = express();
-app.set('trust proxy', true); // korrektes https hinter Reverse-Proxy/Tunnel
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1)); // Anzahl vorgeschalteter Proxys (HTTPS-Erkennung, Client-IP)
+app.disable('x-powered-by');
+app.use((req, res, next) => { res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'same-origin' }); next(); });
+app.get('/api/health', (req, res) => res.json({ ok: true })); // für Hosting-Plattformen
 app.use(express.json({ limit: '10mb' }));
 app.use(loadUser);
 app.use('/api', authRouter);
@@ -27,7 +30,7 @@ if (fs.existsSync(dist)) {
 
 // Fehler sauber an den Client melden (keine Stacktraces)
 app.use((err, req, res, _next) => {
-  const status = err instanceof HttpError ? err.status : err.type === 'entity.too.large' || err.code === 'LIMIT_FILE_SIZE' ? 413 : 500;
+  const status = err instanceof HttpError ? err.status : err.type === 'entity.too.large' || err.code === 'LIMIT_FILE_SIZE' ? 413 : err.type === 'entity.parse.failed' ? 400 : 500;
   if (status === 500) console.error(err);
   res.status(status).json({ error: status === 500 ? `Interner Fehler: ${err.message}` : err.message });
 });

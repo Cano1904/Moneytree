@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, docUrl, download } from '../api.js';
-import { Badge, Dropzone, Field, useAction, useLoad } from '../components/ui.jsx';
+import { Badge, Dropzone, Field, useAction, useAsk, useLoad } from '../components/ui.jsx';
+import Icon from '../components/Icon.jsx';
 import { useApp } from '../App.jsx';
 
 export default function Settings() {
@@ -20,10 +21,11 @@ export default function Settings() {
     const r = await run(() => api.put('/settings', rest), 'Einstellungen gespeichert');
     if (r) { setS(r); reload(); reloadSettings?.(); }
   };
+  const dirty = Object.keys(s).some((k) => k !== 'ai' && k !== 'registration_code' && String(s[k] ?? '') !== String(data[k] ?? ''));
   const F = ({ k, label, type = 'text' }) => <Field label={label}><input type={type} value={s[k] ?? ''} onChange={set(k)} /></Field>;
   return (
     <div className="page">
-      <div className="head"><h1>Einstellungen</h1><button className="btn primary" disabled={busy} onClick={save}>Speichern</button></div>
+      <div className="head"><h1>Einstellungen</h1></div>
       <div className="grid g2">
         <div className="card stack">
           <h2>Firma (Deckblatt & Mails)</h2>
@@ -65,13 +67,14 @@ export default function Settings() {
           <div className="card stack">
             <h2>Daten</h2>
             <div className="row">
-              <button className="btn" onClick={() => run(() => download('/backup', 'backup.sqlite'), 'Backup heruntergeladen')}>⬇ Datenbank-Backup</button>
-              <button className="btn" onClick={async () => { const r = await run(() => api.post('/demo'), 'Demo-Daten geladen'); if (r) { refreshCounts?.(); nav(`/projekte/${r.project_id}?tab=lv`); } }}>Demo-Daten laden</button>
+              <button className="btn" onClick={() => run(() => download('/backup', 'backup.sqlite'), 'Backup heruntergeladen')}><Icon name="download" /> Datensicherung herunterladen</button>
+              <button className="btn" onClick={async () => { const r = await run(() => api.post('/demo'), 'Demo-Daten geladen'); if (r) { refreshCounts?.(); nav(`/projekte/${r.project_id}?tab=lv`); } }}>Beispieldaten laden</button>
             </div>
             <div className="muted small">Demo: 6 Lieferanten, Produkte, Preishistorie, Wissen und ein Beispielprojekt mit analysiertem LV (alle als „(Demo)“ gekennzeichnet).</div>
           </div>
         </div>
       </div>
+      {dirty && <div className="selbar"><b className="grow">Nicht gespeicherte Änderungen</b><button className="btn ghost" onClick={() => setS(data)}>Verwerfen</button><button className="btn primary" disabled={busy} onClick={save}>Speichern</button></div>}
     </div>
   );
 }
@@ -86,7 +89,7 @@ function MobileSetup() {
         <ol className="small grow" style={{ margin: 0, paddingLeft: 18 }}>
           <li>iPhone im selben WLAN wie dieser Rechner.</li>
           <li>QR-Code mit der Kamera scannen oder in Safari öffnen:<br />{(data?.urls || []).map((u) => <b key={u} style={{ display: 'block' }}>{u}</b>)}{data && !data.urls.length && <span className="muted">keine Netzwerkadresse gefunden</span>}</li>
-          <li>In Safari <b>Teilen</b> (□↑) → <b>„Zum Home-Bildschirm“</b>.</li>
+          <li>In Safari <b>Teilen</b>  → <b>„Zum Home-Bildschirm“</b>.</li>
           <li>Emca startet dann wie eine App – mit Kamera-Upload für LVs, Lieferantenangebote und Pläne.</li>
         </ol>
       </div>
@@ -103,16 +106,17 @@ function Team({ s, onCode }) {
   const users = useLoad('/users');
   const [nu, setNu] = useState(null);
   const [run] = useAction();
+  const ask = useAsk();
   const patch = async (u, b, msg) => { await run(() => api.patch(`/users/${u.id}`, b), msg); users.reload(); };
   return (
     <div className="card stack">
-      <div className="sechead"><h2>Team</h2>{isAdmin && <button className="btn sm" onClick={() => setNu({ name: '', email: '', role: 'innendienst', password: '' })}>＋ Mitarbeiter</button>}</div>
+      <div className="sechead"><h2>Team</h2>{isAdmin && <button className="btn sm" onClick={() => setNu({ name: '', email: '', role: 'innendienst', password: '' })}><Icon name="plus" size={15} /> Mitarbeiter</button>}</div>
       {isAdmin && (
         <div className="callout">
           Neue Kollegen registrieren sich selbst mit dem <b>Firmen-Zugangscode</b>:
           <div className="row" style={{ marginTop: 8 }}>
             <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: '0.2em' }}>{s.registration_code}</span>
-            <button className="btn sm" onClick={async () => { const r = await run(() => api.post('/settings/registration-code'), 'Neuer Code erzeugt – der alte gilt nicht mehr'); if (r) onCode?.(r.registration_code); }}>Neuen Code erzeugen</button>
+            <button className="btn sm" onClick={async () => { if (!(await ask({ title: 'Neuen Code erzeugen?', text: 'Der bisherige Code gilt danach nicht mehr.', ok: 'Neuen Code erzeugen' }))) return; const r = await run(() => api.post('/settings/registration-code'), 'Neuer Code erzeugt – der alte gilt nicht mehr'); if (r) onCode?.(r.registration_code); }}>Neuen Code erzeugen</button>
           </div>
         </div>
       )}
@@ -122,7 +126,7 @@ function Team({ s, onCode }) {
           <div className="grow"><b>{u.name}</b>{u.id === user.id && <span className="muted small"> (Sie)</span>}<div className="muted small">{u.email}{u.last_login ? ` · zuletzt ${new Date(u.last_login + 'Z').toLocaleDateString('de-DE')}` : ''}</div></div>
           {isAdmin && u.id !== user.id ? <>
             <select style={{ width: 140, minHeight: 34, padding: '4px 8px' }} value={u.role} onChange={(e) => patch(u, { role: e.target.value }, 'Rolle geändert')}>{ROLE_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-            <button className="btn sm" onClick={() => { const pw = prompt(`Neues Passwort für ${u.name} (mind. 8 Zeichen):`); if (pw) patch(u, { password: pw }, 'Passwort gesetzt'); }}>Passwort</button>
+            <button className="btn sm" onClick={async () => { const pw = await ask({ title: `Neues Passwort für ${u.name}`, text: 'Diese Person wird danach überall abgemeldet und meldet sich mit dem neuen Passwort an.', input: 'Passwort (mind. 8 Zeichen)', ok: 'Passwort setzen' }); if (pw) patch(u, { password: pw }, 'Passwort gesetzt'); }}>Passwort</button>
             <button className="btn sm" onClick={() => patch(u, { active: u.active ? 0 : 1 }, u.active ? 'Deaktiviert' : 'Aktiviert')}>{u.active ? 'Sperren' : 'Freigeben'}</button>
           </> : <span className="chip">{u.role_label}</span>}
         </div>

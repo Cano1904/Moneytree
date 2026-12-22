@@ -197,7 +197,7 @@ function paving(v, kind) {
 
 export const CALCULATORS = [
   {
-    id: 'terrasse', name: 'Terrassen-/Balkonplatten auf Stelzlagern', modes: ['galabau', 'hochbau'], icon: '🟫',
+    id: 'terrasse', name: 'Terrassen-/Balkonplatten auf Stelzlagern', modes: ['galabau', 'hochbau'],
     fields: [
       { key: 'rects', label: 'Fläche (Rechtecke, m)', type: 'rects', default: [{ x: 0, y: 0, w: 5, d: 4 }] },
       { key: 'plattenL', label: 'Plattenlänge', unit: 'cm', default: 60 },
@@ -215,7 +215,7 @@ export const CALCULATORS = [
     compute: terraceLayout,
   },
   {
-    id: 'pflaster', name: 'Pflaster', modes: ['galabau'], icon: '🧱',
+    id: 'pflaster', name: 'Pflaster', modes: ['galabau'],
     fields: [
       { key: 'flaeche', label: 'Fläche', unit: 'm²', default: '' },
       { key: 'laenge', label: 'Steinlänge', unit: 'cm', default: 20 },
@@ -233,7 +233,7 @@ export const CALCULATORS = [
     compute: (v) => paving(v, 'pflaster'),
   },
   {
-    id: 'platten', name: 'Platten / Terrassenplatten im Bett', modes: ['galabau', 'hochbau'], icon: '⬜',
+    id: 'platten', name: 'Platten / Terrassenplatten im Bett', modes: ['galabau', 'hochbau'],
     fields: [
       { key: 'flaeche', label: 'Fläche', unit: 'm²', default: '' },
       { key: 'laenge', label: 'Plattenlänge', unit: 'cm', default: 60 },
@@ -251,7 +251,7 @@ export const CALCULATORS = [
     compute: (v) => paving(v, 'platten'),
   },
   {
-    id: 'bordsteine', name: 'Bordsteine inkl. Fundament', modes: ['galabau'], icon: '▭',
+    id: 'bordsteine', name: 'Bordsteine inkl. Fundament', modes: ['galabau'],
     fields: [
       { key: 'laenge', label: 'Gesamtlänge', unit: 'm', default: '' },
       { key: 'steinlaenge', label: 'Steinlänge', unit: 'cm', default: 100 },
@@ -280,7 +280,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'fugenmaterial', name: 'Fugenmaterial', modes: ['galabau'], icon: '〰',
+    id: 'fugenmaterial', name: 'Fugenmaterial', modes: ['galabau'],
     fields: [
       { key: 'flaeche', label: 'Fläche', unit: 'm²', default: '' },
       { key: 'laenge', label: 'Steinlänge', unit: 'cm', default: 20 },
@@ -305,7 +305,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'schuettgut', name: 'Schotter / Frostschutz / Splitt / Bettung', modes: ['galabau', 'hochbau'], icon: '⛰',
+    id: 'schuettgut', name: 'Schotter / Frostschutz / Splitt / Bettung', modes: ['galabau', 'hochbau'],
     fields: [
       { key: 'material', label: 'Material', type: 'select', default: 'fss', options: [
         { value: 'fss', label: 'Frostschutz 0/32 (ρ 2,0 / k 1,30)' }, { value: 'schotter', label: 'Schottertragschicht 0/45 (ρ 2,1 / k 1,30)' },
@@ -332,7 +332,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'beton', name: 'Beton', modes: ['hochbau', 'galabau'], icon: '🧊',
+    id: 'beton', name: 'Beton', modes: ['hochbau', 'galabau'],
     fields: [
       { key: 'laenge', label: 'Länge', unit: 'm', default: '' },
       { key: 'breite', label: 'Breite', unit: 'm', default: '' },
@@ -354,7 +354,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'mauerwerk', name: 'Mauersteine / Kalksandstein + Mörtel', modes: ['hochbau', 'galabau'], icon: '🧱',
+    id: 'mauerwerk', name: 'Mauersteine / Kalksandstein + Mörtel', modes: ['hochbau', 'galabau'],
     fields: [
       { key: 'wandL', label: 'Wandlänge', unit: 'm', default: '' },
       { key: 'wandH', label: 'Wandhöhe', unit: 'm', default: '' },
@@ -392,7 +392,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'rinnen', name: 'Entwässerungsrinnen', modes: ['galabau'], icon: '⎍',
+    id: 'rinnen', name: 'Entwässerungsrinnen', modes: ['galabau'],
     fields: [
       { key: 'laenge', label: 'Rinnenlänge gesamt', unit: 'm', default: '' },
       { key: 'element', label: 'Elementlänge', unit: 'm', default: 1 },
@@ -418,7 +418,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'rohre', name: 'Rohre (KG/PP) inkl. Leitungszone', modes: ['galabau'], icon: '⭕',
+    id: 'rohre', name: 'Rohre (KG/PP) inkl. Leitungszone', modes: ['galabau'],
     fields: [
       { key: 'laenge', label: 'Leitungslänge', unit: 'm', default: '' },
       { key: 'rohrlaenge', label: 'Rohrlänge', unit: 'm', type: 'select', default: '5', options: ['0.5', '1', '2', '3', '5'].map((x) => ({ value: x, label: `${x.replace('.', ',')} m` })) },
@@ -446,7 +446,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'matten', name: 'Bewehrung – Betonstahlmatten', modes: ['hochbau'], icon: '#',
+    id: 'matten', name: 'Bewehrung – Betonstahlmatten', modes: ['hochbau'],
     fields: [
       { key: 'flaeche', label: 'Bewehrte Fläche', unit: 'm²', default: '' },
       { key: 'lagen', label: 'Lagen', unit: 'St', default: 1 },
@@ -470,7 +470,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'stabstahl', name: 'Bewehrung – Stabstahl B500B', modes: ['hochbau'], icon: '⟋',
+    id: 'stabstahl', name: 'Bewehrung – Stabstahl B500B', modes: ['hochbau'],
     fields: [
       { key: 'd', label: 'Durchmesser', unit: 'mm', type: 'select', default: '12', options: ['6', '8', '10', '12', '14', '16', '20', '25', '28'].map((x) => ({ value: x, label: `Ø ${x}` })) },
       { key: 'anzahl', label: 'Anzahl Stäbe', unit: 'St', default: '' },
@@ -489,7 +489,7 @@ export const CALCULATORS = [
     },
   },
   {
-    id: 'moertel', name: 'Mörtel (Volumen)', modes: ['hochbau', 'galabau'], icon: '🪣',
+    id: 'moertel', name: 'Mörtel (Volumen)', modes: ['hochbau', 'galabau'],
     fields: [
       { key: 'flaeche', label: 'Fläche', unit: 'm²', default: '' },
       { key: 'dicke', label: 'Schichtdicke', unit: 'mm', default: 20 },

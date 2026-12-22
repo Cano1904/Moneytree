@@ -7,6 +7,8 @@ import { fillExcel, fillGaeb } from '../services/lvExport.js';
 import { offerMail, buildEml } from '../services/mail.js';
 import { mimeFor } from '../services/extract.js';
 
+const pos = (n) => `${n} ${n === 1 ? 'Position' : 'Positionen'}`;
+
 const r = Router();
 const projectFull = (id) => must(get('SELECT p.*, c.name customer_name, c.address customer_address, c.contact customer_contact, c.email customer_email FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE p.id = ?', id), 'Projekt');
 const customerOf = (p) => ({ name: p.customer_name, address: p.customer_address, contact: p.customer_contact, email: p.customer_email });
@@ -19,10 +21,10 @@ r.get('/projects/:id/offer-preview', (req, res) => {
   if (!lvId) throw bad('Projekt hat noch kein LV');
   const sum = lvSummary(lvId);
   const checks = [];
-  if (sum.totals.missing) checks.push({ severity: 'error', msg: `${sum.totals.missing} Position(en) ohne Preis oder Menge` });
-  if (sum.totals.belowMin) checks.push({ severity: 'warn', msg: `${sum.totals.belowMin} Position(en) unter Mindestmarge (${sum.minMargin} %)` });
+  if (sum.totals.missing) checks.push({ severity: 'error', msg: `${pos(sum.totals.missing)} ohne Preis oder Menge` });
+  if (sum.totals.belowMin) checks.push({ severity: 'warn', msg: `${pos(sum.totals.belowMin)} unter Mindestmarge (${sum.minMargin} %)` });
   const unresolved = sum.positions.filter((x) => (x.flags || []).some((f) => !f.resolved && f.severity === 'error')).length;
-  if (unresolved) checks.push({ severity: 'warn', msg: `${unresolved} Position(en) mit offenen Prüfhinweisen` });
+  if (unresolved) checks.push({ severity: 'warn', msg: `${pos(unresolved)} mit offenen Prüfhinweisen` });
   const sumCheck = Math.round(sum.positions.filter((x) => x.pos_type === 'N' && x.calc.total !== null).reduce((a, x) => a + x.calc.total, 0) * 100) / 100;
   checks.push(Math.abs(sumCheck - sum.totals.net) < 0.01 ? { severity: 'ok', msg: `Summenprüfung OK: ${sumCheck.toFixed(2)} €` } : { severity: 'error', msg: `Summenabweichung: ${sumCheck} ≠ ${sum.totals.net}` });
   const covers = [p.cover_document_id && { type: 'document', document_id: p.cover_document_id, label: 'Projekt-Deckblatt' }, s.cover_document_id && { type: 'document', document_id: s.cover_document_id, label: 'Standard-Deckblatt (Einstellungen)' }, { type: 'cover_generated', label: 'Automatisches Deckblatt (Firmendaten)' }].filter(Boolean);

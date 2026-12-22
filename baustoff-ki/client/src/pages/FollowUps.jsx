@@ -1,7 +1,9 @@
+// Nachfassen: Angebote, die beim Kunden liegen – anrufen und Ergebnis mit einem Klick festhalten
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { Badge, Empty, useAction, useLoad } from '../components/ui.jsx';
+import Icon from '../components/Icon.jsx';
 import { FOLLOWUP_RESULTS } from '../../../shared/status.js';
 import { fmtDate, fmtEUR } from '../../../shared/format.js';
 import { useApp } from '../App.jsx';
@@ -9,30 +11,39 @@ import { useApp } from '../App.jsx';
 export default function FollowUps() {
   const [scope, setScope] = useState('open');
   const { data, reload } = useLoad(`/followups?scope=${scope}`, [scope]);
-  const [notes, setNotes] = useState({});
-  const [dates, setDates] = useState({});
-  const [run] = useAction();
-  const { refreshCounts } = useApp();
   const today = new Date().toISOString().slice(0, 10);
-  const done = async (f, result) => { await run(() => api.patch(`/followups/${f.id}`, { result, note: notes[f.id], due_date: dates[f.id] }), FOLLOWUP_RESULTS.find((r) => r.id === result).label); reload(); refreshCounts?.(); };
   return (
     <div className="page">
-      <div className="head"><div><h1>Wiedervorlagen / Nachfassen</h1><div className="muted">Nach Angebotsversand automatisch angelegt. Ergebnis erfassen – Projektstatus wird gesetzt.</div></div></div>
-      <div className="row" style={{ marginBottom: 12 }}>{[['today', 'Heute'], ['overdue', 'Überfällig'], ['open', 'Alle offenen'], ['done', 'Erledigt']].map(([v, l]) => <button key={v} className={`pill ${scope === v ? 'on' : ''}`} onClick={() => setScope(v)}>{l}</button>)}</div>
-      {data?.length ? <div className="grid g2">{data.map((f) => (
-        <div key={f.id} className="card stack">
-          <div className="row between">
-            <div><Link to={`/projekte/${f.project_id}?tab=angebot`}><b>{f.project_name}</b></Link><div className="muted small">{f.customer_name} {f.offer_number ? `· Angebot ${f.offer_number} · ${fmtEUR(f.total_net)}` : ''}</div></div>
-            {f.status === 'offen' ? <Badge color={f.due_date < today ? 'red' : f.due_date === today ? 'yellow' : 'blue'}>{f.due_date < today ? 'überfällig ' : ''}{fmtDate(f.due_date)}</Badge> : <Badge color="green">{FOLLOWUP_RESULTS.find((r) => r.id === f.result)?.label}</Badge>}
-          </div>
-          <div>{f.note} {(f.contact_phone || f.customer_phone) && <>· ☎ <a href={`tel:${f.contact_phone || f.customer_phone}`}>{f.contact_phone || f.customer_phone}</a></>} {f.contact_name ? `(${f.contact_name})` : ''}</div>
-          {f.status === 'offen' && <>
-            <input placeholder="Gesprächsnotiz / Ergebnis" value={notes[f.id] || ''} onChange={(e) => setNotes({ ...notes, [f.id]: e.target.value })} />
-            <div className="row"><span className="muted small">Neue Wiedervorlage (bei „noch offen“/„erneut“):</span><input type="date" style={{ width: 170 }} value={dates[f.id] || ''} onChange={(e) => setDates({ ...dates, [f.id]: e.target.value })} /></div>
-            <div className="row">{FOLLOWUP_RESULTS.map((r) => <button key={r.id} className={`btn ${r.id === 'auftrag' ? 'success' : r.id === 'verloren' ? 'danger' : ''}`} onClick={() => done(f, r.id)}>{r.label}</button>)}</div>
-          </>}
-        </div>
-      ))}</div> : <Empty>{data ? 'Keine Wiedervorlagen.' : 'Lade …'}</Empty>}
+      <div className="head"><h1>Nachfassen</h1></div>
+      <div className="row" style={{ marginBottom: 12 }}>{[['open', 'Offen'], ['done', 'Erledigt']].map(([v, l]) => <button key={v} className={`pill ${scope === v ? 'on' : ''}`} onClick={() => setScope(v)}>{l}</button>)}</div>
+      {data?.length ? <div className="grid g2">{data.map((f) => <Item key={f.id} f={f} today={today} reload={reload} />)}</div>
+        : <div className="card"><Empty>{!data ? 'Lade …' : scope === 'open' ? 'Zurzeit ist nichts nachzufassen. Sobald Sie ein Angebot senden, erinnert Emca Sie hier.' : 'Noch nichts erledigt.'}</Empty></div>}
+    </div>
+  );
+}
+
+function Item({ f, today, reload }) {
+  const [note, setNote] = useState('');
+  const [later, setLater] = useState(false);
+  const [date, setDate] = useState(() => new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10));
+  const [run, busy] = useAction();
+  const { refreshCounts } = useApp();
+  const phone = f.contact_phone || f.customer_phone;
+  const done = async (result) => { const r = await run(() => api.patch(`/followups/${f.id}`, { result, note: note || undefined, due_date: result === 'erneut' ? date : undefined }), FOLLOWUP_RESULTS.find((x) => x.id === result).label); if (r) { reload(); refreshCounts?.(); } };
+  return (
+    <div className="card stack">
+      <div className="row between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}>
+        <div><Link to={`/projekte/${f.project_id}?tab=angebot`}><b>{f.project_name}</b></Link><div className="muted small">{f.customer_name}{f.offer_number ? ` · Angebot ${f.offer_number}` : ''}</div></div>
+        {f.status === 'offen' ? <Badge color={f.due_date < today ? 'red' : f.due_date === today ? 'yellow' : 'gray'}>{f.due_date === today ? 'heute' : `${f.due_date < today ? 'seit ' : ''}${fmtDate(f.due_date)}`}</Badge> : <Badge color={f.result === 'auftrag' ? 'green' : 'gray'}>{FOLLOWUP_RESULTS.find((r) => r.id === f.result)?.label || 'erledigt'}</Badge>}
+      </div>
+      {f.total_net ? <div className="offersum">{fmtEUR(f.total_net)} <span className="muted">netto</span></div> : null}
+      {f.note && f.status !== 'offen' && <div className="muted">{f.note}</div>}
+      {f.status === 'offen' && <>
+        {phone && <a className="btn callbtn" href={`tel:${phone}`}><Icon name="phone" size={16} /> {f.contact_name ? `${f.contact_name} · ` : ''}{phone}</a>}
+        <input placeholder="Notiz zum Gespräch (optional)" aria-label="Notiz zum Gespräch" value={note} onChange={(e) => setNote(e.target.value)} />
+        {later ? <div className="row"><span>Erinnern am</span><input type="date" style={{ width: 170 }} min={today} value={date} onChange={(e) => setDate(e.target.value)} /><button className="btn primary" disabled={busy || !date} onClick={() => done('erneut')}>Erinnern</button><button className="btn ghost" onClick={() => setLater(false)}>Abbrechen</button></div>
+          : <div className="row"><button className="btn success" disabled={busy} onClick={() => done('auftrag')}><Icon name="check" size={16} /> Auftrag</button><button className="btn" disabled={busy} onClick={() => setLater(true)}><Icon name="clock" size={16} /> Später erinnern</button><button className="btn danger" disabled={busy} onClick={() => done('verloren')}><Icon name="x" size={16} /> Verloren</button></div>}
+      </>}
     </div>
   );
 }

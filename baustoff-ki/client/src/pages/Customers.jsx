@@ -1,11 +1,11 @@
 // Kundenübersicht: jeder Kunde mit laufenden/abgeschlossenen LVs und Umsatz
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../api.js';
 import { Empty, Field, Modal, Seg, useAction, useLoad } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
-import NewLv from '../components/NewLv.jsx';
-import { fmtEUR, fmtDate } from '../../../shared/format.js';
+import { useApp } from '../App.jsx';
+import { fmtEUR } from '../../../shared/format.js';
 
 export const custInitials = (n = '') => n.replace(/\(.*?\)/g, '').split(/\s+/).filter((w) => /^[A-ZÄÖÜa-zäöü]/.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 
@@ -15,26 +15,25 @@ export default function Customers() {
   const [sort, setSort] = useState('umsatz');
   const { data, reload } = useLoad(`/customers?q=${encodeURIComponent(q)}&sort=${sort}`, [q, sort]);
   const [create, setCreate] = useState(false);
-  const newLv = sp.get('neu') === '1';
+  const { openNewLv } = useApp();
+  useEffect(() => { if (sp.get('neu') === '1') { setSp({}, { replace: true }); openNewLv(); } }, [sp, setSp, openNewLv]);
   const sum = (k) => (data || []).reduce((s, c) => s + c.stats[k], 0);
   return (
     <div className="page">
       <div className="head">
-        <div><h1>Kunden</h1><div className="muted">Alle LVs nach Kunden sortiert – laufend, abgeschlossen und Umsatz auf einen Blick.</div></div>
+        <h1>Kunden</h1>
         <div className="row">
-          <button className="btn" onClick={() => setCreate(true)}><Icon name="user" /> Neuer Kunde</button>
-          <button className="btn primary" onClick={() => setSp({ neu: '1' })}><Icon name="plus" /> Neues LV</button>
+          <button className="btn primary" onClick={() => setCreate(true)}><Icon name="plus" /> Neuer Kunde</button>
         </div>
       </div>
-      <div className="grid g4" style={{ marginBottom: 18 }}>
-        <div className="card kpi"><div className="kpi-ico"><Icon name="users" /></div><div className="l">Kunden</div><div className="v">{data?.length ?? '–'}</div></div>
-        <div className="card kpi"><div className="kpi-ico blue"><Icon name="layers" /></div><div className="l">Laufende LVs</div><div className="v">{data ? sum('running') : '–'}</div></div>
-        <div className="card kpi"><div className="kpi-ico amber"><Icon name="trend" /></div><div className="l">Offenes Angebotsvolumen</div><div className="v">{data ? fmtEUR(sum('pipeline')) : '–'}</div></div>
-        <div className="card kpi"><div className="kpi-ico"><Icon name="euro" /></div><div className="l">Umsatz (Aufträge)</div><div className="v">{data ? fmtEUR(sum('revenue')) : '–'}</div></div>
-      </div>
+      {data?.length > 0 && !q && <div className="phases three">
+        <div><b>{sum('running')}</b><span>laufende LVs</span></div>
+        <div><b>{fmtEUR(sum('pipeline'))}</b><span>möglicher Umsatz</span></div>
+        <div><b>{fmtEUR(sum('revenue'))}</b><span>Umsatz aus Aufträgen</span></div>
+      </div>}
       <div className="row" style={{ marginBottom: 14 }}>
         <div className="search grow" style={{ position: 'relative', maxWidth: 420 }}><Icon name="search" className="search-ico" /><input style={{ paddingLeft: 40 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Kunde, Ansprechpartner oder E-Mail" /></div>
-        <Seg options={[{ value: 'umsatz', label: 'nach Volumen' }, { value: 'name', label: 'A–Z' }]} value={sort} onChange={setSort} />
+        <Seg options={[{ value: 'umsatz', label: 'nach Umsatz' }, { value: 'name', label: 'A–Z' }]} value={sort} onChange={setSort} />
       </div>
       {data?.length ? (
         <div className="cust-grid">
@@ -46,18 +45,15 @@ export default function Customers() {
                 <Icon name="arrow" className="muted" />
               </div>
               <div className="cust-stats">
-                <div><b>{c.stats.running}</b><small>laufend</small></div>
-                <div><b style={{ color: 'var(--green)' }}>{c.stats.won}</b><small>Aufträge</small></div>
-                <div><b>{c.stats.lvs}</b><small>LVs gesamt</small></div>
+                <div><b>{c.stats.running}</b><small>{c.stats.running === 1 ? 'LV läuft' : 'LVs laufen'}</small></div>
+                <div><b>{fmtEUR(c.stats.pipeline)}</b><small>möglich</small></div>
+                <div><b style={{ color: 'var(--green)' }}>{fmtEUR(c.stats.revenue)}</b><small>{c.stats.won} {c.stats.won === 1 ? 'Auftrag' : 'Aufträge'}</small></div>
               </div>
-              <div className="cust-money"><span>Umsatz <b>{fmtEUR(c.stats.revenue)}</b></span><span>offen <b>{fmtEUR(c.stats.pipeline)}</b></span></div>
-              {c.stats.last && <div className="muted small" style={{ marginTop: 6 }}>zuletzt aktiv {fmtDate(c.stats.last)}{c.stats.win_rate !== null ? ` · Abschlussquote ${c.stats.win_rate} %` : ''}</div>}
             </Link>
           ))}
         </div>
-      ) : <div className="card"><Empty>{data ? 'Noch keine Kunden. Mit „Neues LV“ legen Sie Kunde, Bauvorhaben und LV in einem Schritt an.' : 'Lade …'}</Empty></div>}
+      ) : <div className="card"><Empty>{q && data ? 'Kein Kunde gefunden.' : data ? 'Noch keine Kunden. Mit „Neues LV“ legen Sie den Kunden gleich mit an.' : 'Lade …'}</Empty></div>}
       {create && <CustomerForm onClose={() => { setCreate(false); reload(); }} />}
-      {newLv && <NewLv onClose={() => setSp({})} />}
     </div>
   );
 }

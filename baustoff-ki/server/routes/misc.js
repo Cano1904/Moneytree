@@ -2,9 +2,9 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, all, get, insert, update, run, tx, audit, parseJsonCols, getSettings, setSettings, DATA_DIR } from '../db.js';
+import { db, all, get, insert, update, run, tx, audit, parseJsonCols, getSettings, setSettings, newRegistrationCode, DATA_DIR } from '../db.js';
 import { ROLES, requireAdmin, hashPassword, checkPassword } from '../auth.js';
-import { saveDocument, readDocument, uid, must, bad, sendFile, todayIso, touchProject, lanAddresses } from '../util.js';
+import { saveDocument, readDocument, uid, must, bad, sendFile, todayIso, touchProject, lanAddresses, projectTotals, MISSING_SQL, WAITING_SQL } from '../util.js';
 import QRCode from 'qrcode';
 import { upload, fixName } from './projects.js';
 import { createLv } from './lv.js';
@@ -13,7 +13,7 @@ import { analyzePlan } from '../services/planAi.js';
 import { analyzeLv } from '../services/lvImport.js';
 import { checkLv } from '../services/plausibility.js';
 import { mimeFor } from '../services/extract.js';
-import { STUCK_DAYS, FINAL_STATUS } from '../../shared/status.js';
+import { STUCK_DAYS, FINAL_STATUS, PHASES, nextStep, phaseOf } from '../../shared/status.js';
 import { classify } from '../../shared/groups.js';
 import { slug } from '../../shared/format.js';
 
@@ -23,20 +23,36 @@ const r = Router();
 r.get('/dashboard', (req, res) => {
   const today = todayIso();
   const statusCounts = Object.fromEntries(all('SELECT status, COUNT(*) n FROM projects GROUP BY status').map((x) => [x.status, x.n]));
-  const active = all(`SELECT p.id, p.name, p.number, p.status, p.status_changed_at, p.updated_at, p.mode, c.name customer_name,
+  const active = all(`SELECT p.id, p.name, p.number, p.status, p.status_changed_at, p.updated_at, p.mode, p.due_date, p.owner_id, c.id customer_id, c.name customer_name, COALESCE(p.contact_phone, c.phone) phone,
+      (SELECT COUNT(*) FROM supplier_requests r WHERE r.project_id = p.id AND ${WAITING_SQL}) open_requests,
+      (SELECT MIN(due_date) FROM followups f WHERE f.project_id = p.id AND f.status = 'offen') followup,
+      (SELECT total_net FROM offers o WHERE o.project_id = p.id ORDER BY version DESC LIMIT 1) offer_net,
+      (SELECT status FROM offers o WHERE o.project_id = p.id ORDER BY version DESC LIMIT 1) offer_status,
       CAST(julianday('now') - julianday(p.status_changed_at) AS REAL) days_in_status,
-      (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND x.pos_type != 'T' AND x.ek IS NULL) missing_prices,
+      (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND ${MISSING_SQL}) missing_prices,
       (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND x.pos_type != 'T') positions
     FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE p.status NOT IN (${FINAL_STATUS.map(() => '?').join(',')}) ORDER BY p.updated_at DESC`, ...FINAL_STATUS);
+  // Arbeitsliste: je LV genau ein nächster Schritt, Dringendes zuerst
+  const soon = todayIso(3);
+  const todo = active.map((p) => {
+    const offer = p.offer_status ? { sent: p.offer_status === 'versendet', stale: p.offer_status !== 'versendet' && !p.missing_prices && Math.abs(projectTotals(p.id).net - p.offer_net) > 0.01 } : null;
+    const step = nextStep({ status: p.status, positions: p.positions, missing: p.missing_prices, openRequests: p.open_requests, offer, followup: p.followup, today });
+    const beforeOffer = phaseOf(p.status).id !== 'kunde';
+    const deadline = beforeOffer && p.due_date ? p.due_date : null;
+    const late = p.days_in_status > (STUCK_DAYS[p.status] ?? 3);
+    const rank = (deadline && deadline <= soon ? 100 : 0) + (step.urgent ? 80 : 0) + (step.waiting && !late ? -50 : 0) + (late ? 20 : 0);
+    return { ...p, step, deadline, late, rank };
+  }).sort((a, b) => b.rank - a.rank || (a.deadline || a.followup || '9999').localeCompare(b.deadline || b.followup || '9999') || b.days_in_status - a.days_in_status);
+  const phases = PHASES.map((p) => ({ id: p.id, n: p.status.reduce((n, st) => n + (statusCounts[st] || 0), 0) }));
   const stuck = active.filter((p) => p.days_in_status > (STUCK_DAYS[p.status] ?? 3)).sort((a, b) => b.days_in_status - a.days_in_status);
-  const openRequests = all(`SELECT r.id, r.status, r.sent_at, r.channel, r.project_id, s.name supplier_name, s.phone supplier_phone, p.name project_name,
+  const openRequests = all(`SELECT r.id, r.status, r.sent_at, r.channel, r.project_id, (${WAITING_SQL}) waiting, s.name supplier_name, s.phone supplier_phone, p.name project_name,
       CAST(julianday('now') - julianday(COALESCE(r.sent_at, r.created_at)) AS REAL) age_days,
       (SELECT COUNT(*) FROM supplier_request_items i JOIN lv_positions x ON x.id = i.position_id WHERE i.request_id = r.id AND x.ek IS NULL) missing
-    FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id JOIN projects p ON p.id = r.project_id WHERE r.status IN ('vorbereitet','angefragt','ausstehend','rueckfrage','preis_erhalten') ORDER BY r.status = 'rueckfrage' DESC, age_days DESC`);
+    FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id JOIN projects p ON p.id = r.project_id WHERE p.status NOT IN ('auftrag','verloren') AND r.status IN ('vorbereitet','angefragt','ausstehend','rueckfrage','preis_erhalten') ORDER BY r.status = 'rueckfrage' DESC, age_days DESC`);
   const fu = (cond, ...p) => all(`SELECT f.*, p.name project_name, c.name customer_name, p.contact_phone, c.phone customer_phone FROM followups f JOIN projects p ON p.id = f.project_id LEFT JOIN customers c ON c.id = p.customer_id WHERE ${cond} ORDER BY f.due_date LIMIT 50`, ...p);
   const openOffers = get(`SELECT COUNT(*) n, COALESCE(SUM(o.total_net),0) value FROM offers o JOIN projects p ON p.id = o.project_id WHERE o.status = 'versendet' AND p.status NOT IN ('auftrag','verloren') AND o.version = (SELECT MAX(version) FROM offers x WHERE x.project_id = o.project_id)`);
   res.json({
-    statusCounts, stuck: stuck.slice(0, 15), openRequests,
+    statusCounts, phases, todo: todo.slice(0, 40), stuck: stuck.slice(0, 15), openRequests,
     followups: { today: fu("f.status = 'offen' AND f.due_date = ?", today), overdue: fu("f.status = 'offen' AND f.due_date < ?", today), done: get("SELECT COUNT(*) n FROM followups WHERE status = 'erledigt' AND done_at >= date('now','-30 day')").n },
     recent: active.slice(0, 8),
     missingPrices: active.filter((p) => p.missing_prices > 0).slice(0, 10),
@@ -154,11 +170,11 @@ r.patch('/users/:id', (req, res) => {
   if (b.role && !ROLES[b.role]) throw bad('Unbekannte Rolle');
   if (b.password) { checkPassword(b.password); b.password_hash = hashPassword(b.password); }
   update('users', req.params.id, b, req.user.role === 'admin' ? ['name', 'email', 'role', 'active', 'phone', 'password_hash'] : ['name', 'phone']);
-  if (b.active === 0) run('DELETE FROM sessions WHERE user_id = ?', req.params.id);
+  if (b.active === 0 || (b.password_hash && !self)) run('DELETE FROM sessions WHERE user_id = ?', req.params.id);
   res.json({ ok: true });
 });
 r.post('/settings/registration-code', requireAdmin, (req, res) => {
-  const code = Math.random().toString(36).slice(2, 8).toUpperCase();
+  const code = newRegistrationCode();
   setSettings({ registration_code: code });
   res.json({ registration_code: code });
 });
@@ -238,6 +254,7 @@ r.post('/projects/:id/plans', upload.single('file'), (req, res) => {
   touchProject(req.params.id);
   res.json({ id });
 });
+r.get('/plans', (req, res) => res.json(all('SELECT pl.id, pl.name, p.name project_name FROM plans pl JOIN projects p ON p.id = pl.project_id ORDER BY pl.id DESC LIMIT 10')));
 r.get('/plans/:id', (req, res) => {
   const p = must(parseJsonCols(get('SELECT pl.*, d.filename, d.mime, pj.name project_name, pj.mode FROM plans pl LEFT JOIN documents d ON d.id = pl.document_id JOIN projects pj ON pj.id = pl.project_id WHERE pl.id = ?', req.params.id)), 'Plan');
   res.json(p);

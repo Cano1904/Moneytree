@@ -63,6 +63,25 @@ export function lvSummary(lvId) {
   return { lv, positions, totals: calcTotals(positions, { minMargin, vatPct: s.vat_pct }), minMargin };
 }
 
+/** SQL-Bedingung passend zu calcTotals().missing: Position (Alias x) hat noch keinen Gesamtpreis. */
+/** Wartet noch auf einen Lieferanten (Alias r): gesendet, mindestens ein Preis fehlt, Projekt nicht entschieden. */
+export const WAITING_SQL = `r.status IN ('angefragt','ausstehend','rueckfrage')
+  AND EXISTS (SELECT 1 FROM supplier_request_items wi JOIN lv_positions wx ON wx.id = wi.position_id WHERE wi.request_id = r.id AND wx.ek IS NULL)
+  AND EXISTS (SELECT 1 FROM projects wp WHERE wp.id = r.project_id AND wp.status NOT IN ('auftrag','verloren'))`;
+export const MISSING_SQL = "x.pos_type != 'T' AND (x.ek IS NULL OR x.qty IS NULL)";
+
+export function projectTotals(projectId) {
+  const s = getSettings();
+  const t = { net: 0, missing: 0, priced: 0, count: 0, belowMin: 0 };
+  for (const lv of all('SELECT id, min_margin FROM lvs WHERE project_id = ?', projectId)) {
+    const minMargin = lv.min_margin ?? s.min_margin;
+    const x = calcTotals(loadPositions(lv.id, minMargin), { minMargin, vatPct: s.vat_pct });
+    for (const k of Object.keys(t)) t[k] += x[k];
+  }
+  t.net = Math.round(t.net * 100) / 100;
+  return t;
+}
+
 /** Prüft, ob alle preisrelevanten Positionen einen EK haben → Status "Preise vollständig". */
 export function checkPricesComplete(projectId, userId) {
   const missing = get(`SELECT COUNT(*) n FROM lv_positions p JOIN lvs l ON l.id = p.lv_id WHERE l.project_id = ? AND p.pos_type != 'T' AND p.ek IS NULL`, projectId).n;

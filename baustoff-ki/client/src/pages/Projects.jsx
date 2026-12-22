@@ -1,47 +1,48 @@
+// Alle LVs auf einen Blick, gefiltert nach Phase
 import { useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Badge, Empty, Modal, useLoad } from '../components/ui.jsx';
-import { NewProjectForm } from '../components/ProjectPicker.jsx';
-import { PROJECT_STATUS, statusLabel } from '../../../shared/status.js';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Badge, Empty, useLoad } from '../components/ui.jsx';
+import Icon from '../components/Icon.jsx';
+import { useApp } from '../App.jsx';
+import { PHASES, phaseOf } from '../../../shared/status.js';
 import { fmtDate, fmtEUR } from '../../../shared/format.js';
+
+/** Eine Zeile je LV – auch in der Kundenakte verwendet. */
+export function LvRow({ p, showCustomer }) {
+  const phase = phaseOf(p.status);
+  const t = p.totals || { count: 0, priced: 0, net: 0 };
+  return (
+    <Link to={`/projekte/${p.id}`} className="lvrow">
+      <div><b className="lvname">{p.name}</b><div className="muted small">{showCustomer ? p.customer_name || 'ohne Kunde' : p.site || p.number}</div></div>
+      <div className="hide-sm"><div className="muted small">Preise</div>{t.count ? <div className="row" style={{ flexWrap: 'nowrap' }}><div className="progress" style={{ width: 70 }}><i style={{ width: `${(t.priced / t.count) * 100}%` }} /></div><span className="small">{t.priced}/{t.count}</span></div> : <span className="muted">kein LV</span>}</div>
+      <div className="hide-sm"><div className="muted small">Zuständig</div>{p.owner_name || '–'}</div>
+      <div className="num"><b>{t.net ? fmtEUR(t.net) : '–'}</b><div className="muted small">netto</div></div>
+      <div className="right"><Badge color={phase.color}>{phase.label}</Badge><div className="muted small" style={{ marginTop: 4 }}>{fmtDate(p.updated_at)}</div></div>
+    </Link>
+  );
+}
 
 export default function Projects() {
   const [sp, setSp] = useSearchParams();
   const [q, setQ] = useState('');
-  const status = sp.get('status') || '';
-  const { data } = useLoad(`/projects?totals=1&q=${encodeURIComponent(q)}${status ? `&status=${status}` : ''}`, [q, status]);
-  const [creating, setCreating] = useState(false);
-  const nav = useNavigate();
+  const { openNewLv } = useApp();
+  const phase = sp.get('phase') || '';
+  const { data } = useLoad(`/projects?totals=1&q=${encodeURIComponent(q)}${phase ? `&phase=${phase}` : ''}`, [q, phase]);
   return (
     <div className="page">
-      <div className="head">
-        <div><h1>Projekte & digitale Akten</h1><div className="muted">Jedes Projekt ist eine vollständige Akte: LV, Pläne, Anfragen, Angebote, Korrespondenz, Versionen.</div></div>
-        <button className="btn primary" onClick={() => setCreating(true)}>＋ Neues Projekt</button>
-      </div>
-      <div className="row" style={{ marginBottom: 12 }}>
-        <input style={{ maxWidth: 360 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Suchen: Projekt, Nummer, Kunde" />
-        <select style={{ maxWidth: 220 }} value={status} onChange={(e) => setSp(e.target.value ? { status: e.target.value } : {})}>
-          <option value="">Alle Status</option>
-          {PROJECT_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-        </select>
+      <div className="head"><h1>LVs</h1><button className="btn primary hide-mobile" onClick={() => openNewLv()}><Icon name="plus" /> Neues LV</button></div>
+      <div className="filterbar">
+        <div className="row scrollx" style={{ gap: 6 }}>
+          <button className={`pill ${!phase ? 'on' : ''}`} onClick={() => setSp({})}>Alle</button>
+          {PHASES.map((p) => <button key={p.id} className={`pill ${phase === p.id ? 'on' : ''}`} onClick={() => setSp({ phase: p.id })}>{p.label}</button>)}
+        </div>
+        <span className="grow" />
+        <input className="lvsearch" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Bauvorhaben oder Kunde" />
       </div>
       <div className="card" style={{ padding: 0 }}>
-        {data?.length ? (
-          <table className="t"><thead><tr><th>Projekt</th><th>Kunde</th><th>Status</th><th className="num">Angebotssumme netto</th><th className="num">fehlende Preise</th><th>Wiedervorlage</th><th>Geändert</th></tr></thead>
-            <tbody>{data.map((p) => (
-              <tr key={p.id} className="click" onClick={() => nav(`/projekte/${p.id}`)}>
-                <td><b>{p.name}</b><div className="muted small">{p.number} · {p.mode === 'hochbau' ? 'Hochbau' : 'Tief-/GaLa-Bau'}</div></td>
-                <td>{p.customer_name || '–'}</td>
-                <td><Badge color={PROJECT_STATUS.find((s) => s.id === p.status)?.color}>{statusLabel(p.status)}</Badge></td>
-                <td className="num">{p.totals?.count ? fmtEUR(p.totals.net) : '–'}</td>
-                <td className="num">{p.missing_prices ? <Badge color="yellow">{p.missing_prices}</Badge> : '–'}</td>
-                <td>{p.next_followup ? fmtDate(p.next_followup) : ''}</td>
-                <td className="muted small">{fmtDate(p.updated_at)}</td>
-              </tr>
-            ))}</tbody></table>
-        ) : <Empty>{data ? 'Keine Projekte gefunden.' : 'Lade …'}</Empty>}
+        {data?.length ? data.map((p) => <LvRow key={p.id} p={p} showCustomer />)
+          : <Empty>{!data ? 'Lade …' : phase || q ? 'Keine LVs in dieser Ansicht.' : <>Noch keine LVs.<br /><button className="btn primary" style={{ marginTop: 12 }} onClick={() => openNewLv()}>Erstes LV hochladen</button></>}</Empty>}
       </div>
-      {creating && <Modal title="Neues Projekt / Kundenanfrage" onClose={() => setCreating(false)}><NewProjectForm onCreated={(p) => nav(`/projekte/${p.id}`)} /></Modal>}
     </div>
   );
 }

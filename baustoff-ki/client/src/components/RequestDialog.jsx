@@ -1,7 +1,8 @@
 // "Wie möchtest du anfragen?" – Telefon oder Mail; Anfrage-Ansicht mit kopierbarer Mail bzw. Gesprächserfassung
 import { useEffect, useMemo, useState } from 'react';
 import { api, download } from '../api.js';
-import { Badge, Field, Modal, NumInput, TextInput, copyText, useAction, useLoad, useToast } from './ui.jsx';
+import { Badge, Field, Modal, NumInput, TextInput, copyText, useAction, useAsk, useLoad, useToast } from './ui.jsx';
+import Icon from './Icon.jsx';
 import { REQUEST_STATUS } from '../../../shared/status.js';
 import { fmtQty } from '../../../shared/format.js';
 
@@ -20,22 +21,22 @@ export default function RequestDialog({ projectId, positions, suppliers, onClose
     if (includeAll) await api.post(`/projects/${projectId}/requests`, { supplier_id: Number(supplierId), all_assigned: true, channel: ch });
     setChannel(ch); setRequestId(r.id);
   };
-  if (requestId) return <Modal title={channel === 'telefon' ? '📞 Lieferant anrufen' : '✉ Anfrage-Mail'} onClose={onClose} wide><RequestView id={requestId} projectId={projectId} mode={channel} onDone={onClose} /></Modal>;
+  if (requestId) return <Modal title={channel === 'telefon' ? 'Lieferant anrufen' : 'Anfrage-Mail'} onClose={onClose} wide><RequestView id={requestId} projectId={projectId} mode={channel} onDone={onClose} /></Modal>;
   return (
-    <Modal title="Wie möchtest du anfragen?" onClose={onClose}>
+    <Modal title="Preis anfragen" onClose={onClose}>
       <div className="stack">
         <div className="muted">{positions.length} Position(en): {positions.slice(0, 4).map((p) => p.oz || p.short_text).join(', ')}{positions.length > 4 ? ' …' : ''}</div>
         <Field label="Lieferant">
           <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
             <option value="">Bitte wählen …</option>
-            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.preferred ? ' ★' : ''}</option>)}
+            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.preferred ? ' (bevorzugt)' : ''}</option>)}
           </select>
         </Field>
         {sugg.length > 0 && <div className="row"><span className="muted small">Vorschläge:</span>{sugg.map((s) => <button key={s.supplier_id} className={`pill ${String(supplierId) === String(s.supplier_id) ? 'on' : ''}`} title={s.reasons.join(', ')} onClick={() => setSupplierId(s.supplier_id)}>{s.name}</button>)}</div>}
-        <label className="row"><input type="checkbox" checked={includeAll} onChange={(e) => setIncludeAll(e.target.checked)} /> alle weiteren Positionen dieses Lieferanten ohne Preis in dieselbe Anfrage aufnehmen</label>
+        <label className="row"><input type="checkbox" checked={includeAll} onChange={(e) => setIncludeAll(e.target.checked)} /> auch die anderen fehlenden Preise dieses Lieferanten anfragen</label>
         <div className="grid g2">
-          <button className="btn big" disabled={!supplierId || busy} onClick={() => start('telefon')}><span className="ico">📞</span>Lieferant anrufen</button>
-          <button className="btn big primary" disabled={!supplierId || busy} onClick={() => start('mail')}><span className="ico">✉</span>Anfrage-Mail erstellen</button>
+          <button className="btn big" disabled={!supplierId || busy} onClick={() => start('telefon')}><Icon name="phone" /> Anrufen</button>
+          <button className="btn big primary" disabled={!supplierId || busy} onClick={() => start('mail')}><Icon name="mail" /> Mail schreiben</button>
         </div>
       </div>
     </Modal>
@@ -48,6 +49,8 @@ export function RequestView({ id, projectId, mode: initialMode, onDone }) {
   const [mode, setMode] = useState(initialMode);
   const [run, busy] = useAction();
   const toast = useToast();
+  const [opened, setOpened] = useState(false);
+  const ask = useAsk();
   const [prices, setPrices] = useState({});
   const [call, setCall] = useState({ notes: '', result: 'preis_erhalten', valid_until: '', delivery: '' });
   useEffect(() => { if (r && !mode) setMode(r.channel); }, [r, mode]);
@@ -69,7 +72,7 @@ export function RequestView({ id, projectId, mode: initialMode, onDone }) {
         <div><b>{r.supplier_name}</b> · {r.project_name}<div className="muted small">{r.contact ? `${r.contact.name}${r.contact.role ? ` (${r.contact.role})` : ''}` : 'kein Ansprechpartner hinterlegt'}</div></div>
         <div className="row">
           <select style={{ width: 210 }} value={r.status} onChange={(e) => patch({ status: e.target.value })}>{REQUEST_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
-          <div className="seg"><button className={mode === 'mail' ? 'on' : ''} onClick={() => setMode('mail')}>✉ Mail</button><button className={mode === 'telefon' ? 'on' : ''} onClick={() => setMode('telefon')}>📞 Telefon</button></div>
+          <div className="seg"><button className={mode === 'mail' ? 'on' : ''} onClick={() => setMode('mail')}>Mail</button><button className={mode === 'telefon' ? 'on' : ''} onClick={() => setMode('telefon')}>Telefon</button></div>
         </div>
       </div>
       {r.contacts.length > 1 && <Field label="Ansprechpartner"><select value={r.contact_id || r.contact?.id || ''} onChange={async (e) => { await patch({ contact_id: Number(e.target.value) }); await run(() => api.post(`/requests/${id}/regenerate`)); reload(); }}>{r.contacts.map((c) => <option key={c.id} value={c.id}>{c.name} {c.email ? `<${c.email}>` : ''}</option>)}</select></Field>}
@@ -78,22 +81,20 @@ export function RequestView({ id, projectId, mode: initialMode, onDone }) {
         <>
           <Field label="An"><input value={r.to} readOnly placeholder="Keine E-Mail hinterlegt – bitte beim Lieferanten ergänzen" /></Field>
           <Field label="Betreff"><TextInput value={r.subject} onCommit={(v) => patch({ subject: v })} /></Field>
-          <Field label="Text (bearbeitbar, wird automatisch gespeichert)"><TextInput multiline rows={16} value={r.body} onCommit={(v) => patch({ body: v })} /></Field>
+          <Field label="Text"><TextInput multiline rows={12} value={r.body} onCommit={(v) => patch({ body: v })} /></Field>
           <div className="row">
-            <button className="btn primary" onClick={async () => { if (await copyText(fullText)) toast('Mail in Zwischenablage kopiert', 'ok'); }}>📋 Mail kopieren</button>
-            <button className="btn" onClick={async () => { if (await copyText(r.body)) toast('Text kopiert', 'ok'); }}>Nur Text kopieren</button>
-            <a className="btn" href={mailto}>✉ Im Mailprogramm öffnen</a>
-            <button className="btn" onClick={() => run(() => download(`/requests/${id}/eml`, 'Anfrage.eml'), 'Entwurf (.eml) heruntergeladen – in Outlook öffnen und senden')}>⬇ Als Outlook-Entwurf (.eml)</button>
-            <button className="btn" onClick={() => run(() => api.post(`/requests/${id}/regenerate`)).then(reload)}>↻ Neu generieren</button>
+            <button className="btn sm" onClick={async () => { if (await copyText(fullText)) toast('Mail kopiert', 'ok'); }}><Icon name="copy" size={15} /> Kopieren</button>
+            <button className="btn sm" onClick={async () => { if (await run(() => download(`/requests/${id}/eml`, 'Anfrage.eml'), 'Entwurf heruntergeladen – in Outlook öffnen und senden')) setOpened(true); }}><Icon name="download" size={15} /> Outlook-Entwurf</button>
+            <button className="btn sm" onClick={async () => { if (await ask({ title: 'Mail neu schreiben?', text: 'Ihre Änderungen am Text gehen dabei verloren.', ok: 'Neu schreiben' })) { await run(() => api.post(`/requests/${id}/regenerate`)); reload(); } }}><Icon name="refresh" size={15} /> Neu schreiben</button>
           </div>
-          <div className="row between" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
-            <span className="muted small">Die Mail wird von Ihnen versendet. Danach als angefragt markieren.</span>
-            <button className="btn success" disabled={busy} onClick={async () => { await patch({ status: 'angefragt', channel: 'mail' }); toast('Als angefragt markiert', 'ok'); onDone?.(); }}>✓ Versendet – als angefragt markieren</button>
-          </div>
+          {!r.sent_at && <div className="row between sendrow">
+            {opened ? <><b className="grow">Haben Sie die Mail abgeschickt?</b><button className="btn" onClick={() => setOpened(false)}>Noch nicht</button><button className="btn success" disabled={busy} onClick={async () => { await patch({ status: 'angefragt', channel: 'mail' }); toast('Als angefragt gespeichert', 'ok'); onDone?.(); }}><Icon name="check" /> Ja, gesendet</button></>
+              : <><button className="btn ghost" onClick={() => setOpened(true)}>Schon gesendet</button><a className="btn primary" href={mailto} onClick={() => setTimeout(() => setOpened(true), 400)}><Icon name="send" /> Im Mailprogramm öffnen</a></>}
+          </div>}
         </>
       ) : (
         <>
-          <div className="callout"><div style={{ fontSize: 20, fontWeight: 700 }}>☎ {r.contact?.phone ? <a href={`tel:${r.contact.phone}`}>{r.contact.phone}</a> : r.supplier_phone ? <a href={`tel:${r.supplier_phone}`}>{r.supplier_phone}</a> : 'keine Nummer hinterlegt'}</div>{r.contact && <div>{r.contact.name}{r.contact.role ? ` – ${r.contact.role}` : ''}</div>}</div>
+          <div className="callout"><div style={{ fontSize: 20, fontWeight: 700 }}>{r.contact?.phone ? <a href={`tel:${r.contact.phone}`}>{r.contact.phone}</a> : r.supplier_phone ? <a href={`tel:${r.supplier_phone}`}>{r.supplier_phone}</a> : 'keine Nummer hinterlegt'}</div>{r.contact && <div>{r.contact.name}{r.contact.role ? ` – ${r.contact.role}` : ''}</div>}</div>
           <table className="t"><thead><tr><th>Pos.</th><th>Benötigt</th><th className="num">Menge</th><th className="num">Preis €/ME</th><th className="num">Rabatt %</th></tr></thead><tbody>
             {r.positions.map((p) => <tr key={p.id}><td>{p.oz}</td><td>{p.short_text}<div className="muted small">{(p.long_text || '').slice(0, 140)}</div></td><td className="num">{fmtQty(p.qty)} {p.unit}</td>
               <td className="num"><NumInput value={prices[p.id]?.price ?? p.ek ?? null} onCommit={(v) => setPrices({ ...prices, [p.id]: { ...prices[p.id], price: v } })} /></td>
@@ -110,7 +111,7 @@ export function RequestView({ id, projectId, mode: initialMode, onDone }) {
         </>
       )}
       <details><summary>Positionen in dieser Anfrage ({r.positions.length})</summary>
-        <div className="list">{r.positions.map((p) => <div key={p.id} className="row between"><span>{p.oz} {p.short_text}</span><span className="row">{p.ek !== null ? <Badge color="green">EK {p.ek}</Badge> : <Badge color="yellow">offen</Badge>}<button className="btn sm ghost" onClick={async () => { await run(() => api.del(`/requests/${id}/items/${p.id}`)); reload(); }}>✕</button></span></div>)}</div>
+        <div className="list">{r.positions.map((p) => <div key={p.id} className="row between"><span>{p.oz} {p.short_text}</span><span className="row">{p.ek !== null ? <Badge color="green">EK {p.ek}</Badge> : <Badge color="yellow">offen</Badge>}<button className="btn sm ghost" onClick={async () => { await run(() => api.del(`/requests/${id}/items/${p.id}`)); reload(); }}><Icon name="x" size={15} /></button></span></div>)}</div>
       </details>
     </div>
   );

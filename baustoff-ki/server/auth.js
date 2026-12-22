@@ -58,7 +58,7 @@ export function requireAdmin(req, _res, next) {
 
 // Einfacher Schutz gegen Passwort-Raten: nach 5 Fehlversuchen 5 Minuten Sperre je E-Mail
 const fails = new Map();
-const locked = (email) => { const f = fails.get(email); return f && f.count >= 5 && Date.now() < f.until; };
+const locked = (key) => { const f = fails.get(key); if (f && Date.now() >= f.until) fails.delete(key); return Boolean(fails.get(key)?.count >= 5); };
 const fail = (email) => { const f = fails.get(email) || { count: 0 }; f.count++; f.until = Date.now() + 5 * 60e3; fails.set(email, f); };
 
 const hasAccounts = () => Boolean(get('SELECT id FROM users WHERE password_hash IS NOT NULL LIMIT 1'));
@@ -76,7 +76,13 @@ authRouter.post('/auth/register', (req, res) => {
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) throw bad('Bitte gültige E-Mail angeben');
   checkPassword(password);
   const first = !hasAccounts();
-  if (!first && String(code || '').trim().toUpperCase() !== String(getSettings().registration_code).toUpperCase()) throw bad('Firmen-Zugangscode ist falsch – bitte beim Administrator erfragen');
+  if (!first) {
+    const key = `code:${req.ip}`;
+    if (locked(key)) throw new HttpError(429, 'Zu viele Fehlversuche – bitte in 5 Minuten erneut versuchen');
+    const want = String(getSettings().registration_code || '').toUpperCase();
+    if (!want || String(code || '').trim().toUpperCase() !== want) { fail(key); throw bad('Firmen-Zugangscode ist falsch – bitte beim Administrator erfragen'); }
+    fails.delete(key);
+  }
   if (get('SELECT id FROM users WHERE lower(email) = ?', mail)) throw bad('Für diese E-Mail gibt es bereits ein Konto');
   const r = first ? 'admin' : role === 'aussendienst' ? 'aussendienst' : 'innendienst';
   const id = insert('users', { name: String(name).trim(), email: mail, role: r, password_hash: hashPassword(password), active: 1 });
@@ -108,5 +114,6 @@ authRouter.post('/auth/password', requireAuth, (req, res) => {
   if (!verifyPassword(String(req.body?.current || ''), req.user.password_hash)) throw bad('Aktuelles Passwort ist falsch');
   checkPassword(req.body?.password);
   run('UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(req.body.password), req.user.id);
+  run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', req.user.id, sha(cookies(req)[COOKIE])); // andere Geräte abmelden
   res.json({ ok: true });
 });

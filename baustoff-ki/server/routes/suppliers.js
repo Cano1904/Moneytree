@@ -1,9 +1,10 @@
 // Lieferanten, Ansprechpartner, Anfragen (Mail/Telefon), Lieferantenangebote, Preishistorie
 import { Router } from 'express';
 import { all, get, insert, update, run, tx, audit, parseJsonCols, getSettings } from '../db.js';
-import { saveDocument, uid, must, bad, advanceProject, touchProject, checkPricesComplete, sendFile } from '../util.js';
+import { saveDocument, uid, must, bad, advanceProject, touchProject, checkPricesComplete, sendFile, WAITING_SQL } from '../util.js';
 import { upload, fixName } from './projects.js';
 import { supplierRequestMail, buildEml } from '../services/mail.js';
+import { suggestSuppliers } from './lv.js';
 import { analyzeQuote } from '../services/quoteImport.js';
 import { mimeFor } from '../services/extract.js';
 import { round } from '../../shared/format.js';
@@ -14,7 +15,7 @@ const SUP_FIELDS = ['name', 'phone', 'email', 'address', 'groups', 'delivery_day
 // ---------- Lieferanten ----------
 r.get('/suppliers', (req, res) => {
   const q = `%${req.query.q || ''}%`;
-  const rows = all(`SELECT s.*, (SELECT COUNT(*) FROM supplier_requests r WHERE r.supplier_id = s.id AND r.status IN ('angefragt','ausstehend','rueckfrage')) open_requests,
+  const rows = all(`SELECT s.*, (SELECT COUNT(*) FROM supplier_requests r WHERE r.supplier_id = s.id AND ${WAITING_SQL}) open_requests,
       (SELECT COUNT(*) FROM supplier_quotes q WHERE q.supplier_id = s.id) quotes
     FROM suppliers s WHERE s.name LIKE ? OR s.groups LIKE ? OR s.notes LIKE ? ORDER BY s.preferred DESC, s.name`, q, q, q).map(parseJsonCols);
   const contacts = all('SELECT * FROM supplier_contacts');
@@ -69,6 +70,7 @@ const userOf = (req) => (uid(req) ? get('SELECT * FROM users WHERE id = ?', uid(
 r.get('/requests', (req, res) => {
   const where = [], p = [];
   if (req.query.status) { where.push(`r.status IN (${req.query.status.split(',').map(() => '?').join(',')})`); p.push(...req.query.status.split(',')); }
+  if (req.query.waiting) where.push(WAITING_SQL);
   if (req.query.project_id) { where.push('r.project_id = ?'); p.push(req.query.project_id); }
   if (req.query.supplier_id) { where.push('r.supplier_id = ?'); p.push(req.query.supplier_id); }
   res.json(all(`SELECT r.*, s.name supplier_name, s.phone supplier_phone, pj.name project_name, pj.number project_number,
@@ -107,12 +109,20 @@ r.post('/projects/:id/requests', (req, res) => {
 
 /** Alle zugeordneten, noch nicht angefragten Positionen je Lieferant zu Anfragen bündeln. */
 r.post('/projects/:id/requests/prepare-all', (req, res) => {
+  // Positionen ohne Lieferant: besten Vorschlag zuordnen (Warengruppe, Historie, Präferenz) – im LV jederzeit änderbar
+  let assigned = 0, unassigned = 0;
+  if (req.body?.assign) {
+    const suppliers = all('SELECT * FROM suppliers').map(parseJsonCols);
+    const open = all("SELECT p.* FROM lv_positions p JOIN lvs l ON l.id = p.lv_id WHERE l.project_id = ? AND p.supplier_id IS NULL AND p.pos_type != 'T' AND p.ek IS NULL", req.params.id);
+    tx(() => { for (const p of open) { const best = suggestSuppliers(p, suppliers)[0]; if (best) { run('UPDATE lv_positions SET supplier_id = ? WHERE id = ?', best.supplier_id, p.id); assigned++; } else unassigned++; } });
+    if (assigned) audit({ userId: uid(req), projectId: Number(req.params.id), entity: 'project', entityId: Number(req.params.id), action: 'Lieferanten zugeordnet (Vorschlag übernommen)', details: { count: assigned } });
+  }
   const rows = all(`SELECT p.id, p.supplier_id FROM lv_positions p JOIN lvs l ON l.id = p.lv_id WHERE l.project_id = ? AND p.supplier_id IS NOT NULL AND p.pos_type != 'T' AND p.ek IS NULL
     AND p.id NOT IN (SELECT position_id FROM supplier_request_items)`, req.params.id);
   const bySup = new Map();
   for (const x of rows) bySup.set(x.supplier_id, [...(bySup.get(x.supplier_id) || []), x.id]);
   const created = [...bySup].map(([sid, ids]) => createOrExtendRequest({ projectId: Number(req.params.id), supplierId: sid, positionIds: ids, userId: uid(req), user: userOf(req) }));
-  res.json({ requests: created, positions: rows.length });
+  res.json({ requests: created, positions: rows.length, assigned, unassigned });
 });
 
 r.get('/requests/:id', (req, res) => {
@@ -132,6 +142,11 @@ r.patch('/requests/:id', (req, res) => {
   if (b.status && b.status !== q.status) {
     audit({ userId: uid(req), projectId: q.project_id, entity: 'request', entityId: q.id, action: `Anfrage: ${b.status}`, details: { from: q.status } });
     if (['angefragt', 'ausstehend'].includes(b.status)) advanceProject(q.project_id, 'anfrage_laeuft', uid(req));
+  }
+  // Versendete Mail einmalig in der Akte archivieren
+  if (b.status === 'angefragt' && !q.sent_at && (b.channel || q.channel) === 'mail') {
+    const m = requestEml(q.id);
+    saveDocument({ buf: m.eml, filename: `Anfrage_${q.id}.eml`, mime: 'message/rfc822', projectId: q.project_id, category: 'anfrage', userId: uid(req) });
   }
   if (b.call_notes && b.call_notes !== q.call_notes) insert('notes', { project_id: q.project_id, kind: 'telefon', text: `Telefonat ${get('SELECT name FROM suppliers WHERE id = ?', q.supplier_id).name}: ${b.call_notes}${b.call_result ? `\nErgebnis: ${b.call_result}` : ''}`, created_by: uid(req) });
   touchProject(q.project_id);
@@ -163,14 +178,13 @@ r.delete('/requests/:id', (req, res) => {
   audit({ userId: uid(req), projectId: q.project_id, entity: 'request', entityId: q.id, action: 'Anfrage gelöscht' });
   res.json({ ok: true });
 });
-r.get('/requests/:id/eml', (req, res) => {
-  const q = must(get('SELECT r.*, s.email supplier_email FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id WHERE r.id = ?', req.params.id), 'Anfrage');
+/** Anfrage-Mail als EML (Entwurf für Outlook). */
+function requestEml(id) {
+  const q = must(get('SELECT r.*, s.email supplier_email FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id WHERE r.id = ?', id), 'Anfrage');
   const c = q.contact_id ? get('SELECT email FROM supplier_contacts WHERE id = ?', q.contact_id) : get('SELECT email FROM supplier_contacts WHERE supplier_id = ? AND email IS NOT NULL LIMIT 1', q.supplier_id);
-  const eml = buildEml({ to: c?.email || q.supplier_email || '', subject: q.subject, body: q.body, from: getSettings().company_email });
-  // Anfrage als Korrespondenz archivieren
-  saveDocument({ buf: Buffer.from(eml), filename: `Anfrage_${q.id}.eml`, mime: 'message/rfc822', projectId: q.project_id, category: 'anfrage', userId: uid(req) });
-  sendFile(res, Buffer.from(eml), `Anfrage_${q.id}.eml`, 'message/rfc822');
-});
+  return { q, eml: Buffer.from(buildEml({ to: c?.email || q.supplier_email || '', subject: q.subject, body: q.body, from: getSettings().company_email })) };
+}
+r.get('/requests/:id/eml', (req, res) => sendFile(res, requestEml(req.params.id).eml, `Anfrage_${req.params.id}.eml`, 'message/rfc822'));
 
 // ---------- Lieferantenangebote ----------
 r.post('/projects/:id/quotes/analyze', upload.single('file'), async (req, res) => {

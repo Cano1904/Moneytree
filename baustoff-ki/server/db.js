@@ -1,5 +1,6 @@
 // SQLite-Datenbank (node:sqlite, keine nativen Abhängigkeiten) inkl. Schema und Helfern
 import { DatabaseSync } from 'node:sqlite';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -151,4 +152,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE em
 // Alte Platzhalter-Benutzer ohne Passwort können sich nicht anmelden und werden deaktiviert
 run("UPDATE users SET active = 0 WHERE password_hash IS NULL AND name = 'Admin' AND email IS NULL");
 // Firmen-Zugangscode für die Registrierung weiterer Mitarbeiter
-if (!get("SELECT value FROM settings WHERE key = 'registration_code'")) setSettings({ registration_code: Math.random().toString(36).slice(2, 8).toUpperCase() });
+/** Firmen-Zugangscode: kryptografisch zufällig, ohne verwechselbare Zeichen (0/O, 1/I/L). */
+export const newRegistrationCode = () => Array.from({ length: 8 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[crypto.randomInt(31)]).join('');
+if (!get("SELECT value FROM settings WHERE key = 'registration_code'")) setSettings({ registration_code: newRegistrationCode() });
+run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());

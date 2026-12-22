@@ -1,35 +1,38 @@
+// Alle Lieferantenanfragen über alle LVs: Wer muss noch antworten?
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Empty, Modal, useLoad } from '../components/ui.jsx';
+import Icon from '../components/Icon.jsx';
 import { RequestView } from '../components/RequestDialog.jsx';
 import { REQUEST_STATUS, requestStatusLabel } from '../../../shared/status.js';
 import { fmtDate } from '../../../shared/format.js';
+import { useApp } from '../App.jsx';
 
-const FILTERS = [['vorbereitet,angefragt,ausstehend,rueckfrage,preis_erhalten', 'Offen'], ['angefragt,ausstehend', 'Antwort ausstehend'], ['rueckfrage', 'Rückfrage'], ['vorbereitet', 'Vorbereitet'], ['vollstaendig', 'Vollständig'], ['', 'Alle']];
+const FILTERS = [['waiting=1', 'Warten auf Antwort'], ['status=vorbereitet', 'Noch nicht gesendet'], ['', 'Alle']];
 
 export default function Requests() {
   const [status, setStatus] = useState(FILTERS[0][0]);
-  const { data, reload } = useLoad(`/requests${status ? `?status=${status}` : ''}`, [status]);
+  const { data, reload } = useLoad(`/requests${status ? `?${status}` : ''}`, [status]);
   const [open, setOpen] = useState(null);
-  const color = (s) => REQUEST_STATUS.find((x) => x.id === s)?.color || 'gray';
+  const { refreshCounts } = useApp();
+  const close = () => { setOpen(null); reload(); refreshCounts?.(); };
   return (
     <div className="page">
-      <div className="head"><div><h1>Lieferantenanfragen</h1><div className="muted">Alle Anfragen über alle Projekte – wer muss noch antworten, wo fehlen Preise?</div></div></div>
+      <div className="head"><h1>Offene Anfragen</h1></div>
       <div className="row" style={{ marginBottom: 12 }}>{FILTERS.map(([v, l]) => <button key={l} className={`pill ${status === v ? 'on' : ''}`} onClick={() => setStatus(v)}>{l}</button>)}</div>
-      <div className="card" style={{ padding: 0 }}>
-        {data?.length ? <table className="t"><thead><tr><th>Lieferant</th><th>Projekt</th><th>Kanal</th><th>Status</th><th className="num">Pos.</th><th className="num">Preis fehlt</th><th>Angefragt</th><th /></tr></thead><tbody>
-          {data.map((r) => <tr key={r.id}>
-            <td><b>{r.supplier_name}</b>{r.supplier_phone && <div className="muted small">☎ <a href={`tel:${r.supplier_phone}`}>{r.supplier_phone}</a></div>}</td>
-            <td><Link to={`/projekte/${r.project_id}?tab=anfragen`}>{r.project_name}</Link><div className="muted small">{r.project_number}</div></td>
-            <td>{r.channel === 'telefon' ? '📞' : '✉'}</td>
-            <td><Badge color={color(r.status)}>{requestStatusLabel(r.status)}</Badge></td>
-            <td className="num">{r.items}</td><td className="num">{r.missing ? <Badge color="yellow">{r.missing}</Badge> : '0'}</td>
-            <td>{fmtDate(r.sent_at)}</td>
-            <td><button className="btn sm" onClick={() => setOpen(r)}>Öffnen</button></td>
-          </tr>)}
-        </tbody></table> : <Empty>{data ? 'Keine Anfragen in dieser Ansicht.' : 'Lade …'}</Empty>}
-      </div>
-      {open && <Modal title={`Anfrage · ${open.supplier_name}`} wide onClose={() => { setOpen(null); reload(); }}><RequestView id={open.id} projectId={open.project_id} onDone={() => { setOpen(null); reload(); }} /></Modal>}
+      {data?.length ? data.map((r) => (
+        <div key={r.id} className="card reqcard">
+          <div className="grow">
+            <div className="row"><b style={{ fontSize: 15 }}>{r.supplier_name}</b><Badge color={REQUEST_STATUS.find((x) => x.id === r.status)?.color}>{requestStatusLabel(r.status)}</Badge></div>
+            <div className="small"><Link to={`/projekte/${r.project_id}?tab=lieferanten`}>{r.project_name}</Link> <span className="muted">· {r.items} {r.items === 1 ? 'Position' : 'Positionen'}{r.missing ? `, ${r.missing} ohne Preis` : ''}{r.sent_at ? ` · angefragt am ${fmtDate(r.sent_at)}` : ''}</span></div>
+          </div>
+          <div className="row">
+            {r.supplier_phone && <a className="btn" href={`tel:${r.supplier_phone}`} aria-label={`${r.supplier_name} anrufen`}><Icon name="phone" size={16} /><span className="hide-mobile">{r.supplier_phone}</span></a>}
+            <button className={`btn ${r.status === 'vorbereitet' ? 'primary' : ''}`} onClick={() => setOpen(r)}>{r.status === 'vorbereitet' ? 'Ansehen & senden' : r.missing ? 'Preise eintippen' : 'Ansehen'}</button>
+          </div>
+        </div>
+      )) : <div className="card"><Empty>{!data ? 'Lade …' : status === FILTERS[0][0] ? 'Sie warten auf keine Antwort.' : 'Keine Anfragen in dieser Ansicht.'}</Empty></div>}
+      {open && <Modal title={`Anfrage an ${open.supplier_name}`} wide onClose={close}><RequestView id={open.id} projectId={open.project_id} mode={open.status !== 'vorbereitet' && open.missing ? 'telefon' : undefined} onDone={close} /></Modal>}
     </div>
   );
 }

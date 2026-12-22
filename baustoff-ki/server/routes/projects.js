@@ -5,8 +5,9 @@ import { all, get, insert, update, run, audit, parseJsonCols, getSettings } from
 import { saveDocument, readDocument, uid, must, bad, sendFile } from '../util.js';
 import { mimeFor } from '../services/extract.js';
 import { calcTotals } from '../../shared/pricing.js';
-import { PROJECT_STATUS } from '../../shared/status.js';
-import { loadPositions } from '../util.js';
+import { PROJECT_STATUS, PHASES, FINAL_STATUS } from '../../shared/status.js';
+import { loadPositions, projectTotals, MISSING_SQL, WAITING_SQL } from '../util.js';
+import { requireAdmin } from '../auth.js';
 
 export const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } });
 export const fixName = (f) => Buffer.from(f.originalname, 'latin1').toString('utf8');
@@ -66,25 +67,16 @@ r.patch('/customers/:id', (req, res) => {
 });
 
 // ---------- Projekte ----------
-function projectTotals(projectId) {
-  const s = getSettings();
-  const lvs = all('SELECT id, min_margin FROM lvs WHERE project_id = ?', projectId);
-  let net = 0, missing = 0, count = 0, belowMin = 0;
-  for (const lv of lvs) {
-    const t = calcTotals(loadPositions(lv.id, lv.min_margin ?? s.min_margin), { minMargin: lv.min_margin ?? s.min_margin, vatPct: s.vat_pct });
-    net += t.net; missing += t.missing; count += t.count; belowMin += t.belowMin;
-  }
-  return { net, missing, count, belowMin };
-}
-
 r.get('/projects', (req, res) => {
   const where = [], p = [];
+  const phase = PHASES.find((x) => x.id === req.query.phase);
+  if (phase) { where.push(`p.status IN (${phase.status.map(() => '?').join(',')})`); p.push(...phase.status); }
   if (req.query.status) { where.push('p.status = ?'); p.push(req.query.status); }
   if (req.query.customer_id) { where.push('p.customer_id = ?'); p.push(req.query.customer_id); }
   if (req.query.q) { where.push('(p.name LIKE ? OR p.number LIKE ? OR c.name LIKE ?)'); p.push(...Array(3).fill(`%${req.query.q}%`)); }
   if (req.query.mine) { where.push('p.owner_id = ?'); p.push(uid(req)); }
   const rows = all(`SELECT p.*, c.name customer_name, u.name owner_name,
-      (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND x.pos_type != 'T' AND x.ek IS NULL) missing_prices,
+      (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND ${MISSING_SQL}) missing_prices,
       (SELECT MIN(due_date) FROM followups f WHERE f.project_id = p.id AND f.status = 'offen') next_followup
     FROM projects p LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN users u ON u.id = p.owner_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY p.updated_at DESC LIMIT ${Number(req.query.limit) || 300}`, ...p);
   if (req.query.totals) for (const row of rows) row.totals = projectTotals(row.id);
@@ -114,8 +106,9 @@ r.get('/projects/:id', (req, res) => {
   p.lvs = all('SELECT id, name, format, parse_method, source_document_id, global_markup, min_margin, created_at FROM lvs WHERE project_id = ? ORDER BY id', p.id)
     .map((lv) => ({ ...lv, totals: calcTotals(loadPositions(lv.id, lv.min_margin ?? s.min_margin), { minMargin: lv.min_margin ?? s.min_margin, vatPct: s.vat_pct }) }));
   p.documents = all('SELECT id, category, filename, mime, size, version, note, created_at FROM documents WHERE project_id = ? ORDER BY created_at DESC, id DESC', p.id);
+  p.info = p.notes; // Freitext am Projekt; p.notes = einzelne Notizen
   p.notes = all('SELECT n.*, u.name user_name FROM notes n LEFT JOIN users u ON u.id = n.created_by WHERE project_id = ? ORDER BY n.created_at DESC, n.id DESC', p.id);
-  p.requests = all(`SELECT r.*, s.name supplier_name, (SELECT COUNT(*) FROM supplier_request_items i WHERE i.request_id = r.id) items FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id WHERE r.project_id = ? ORDER BY r.id`, p.id);
+  p.requests = all(`SELECT r.*, (${WAITING_SQL}) waiting, s.name supplier_name, (SELECT COUNT(*) FROM supplier_request_items i WHERE i.request_id = r.id) items FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id WHERE r.project_id = ? ORDER BY r.id`, p.id);
   p.offers = all('SELECT * FROM offers WHERE project_id = ? ORDER BY version DESC', p.id).map(parseJsonCols);
   p.followups = all('SELECT * FROM followups WHERE project_id = ? ORDER BY due_date DESC', p.id);
   p.plans = all('SELECT id, name, kind, status, document_id, created_at FROM plans WHERE project_id = ? ORDER BY id DESC', p.id);
@@ -134,12 +127,14 @@ r.patch('/projects/:id', (req, res) => {
   if (b.status && b.status !== p.status) {
     run('UPDATE projects SET status_changed_at = CURRENT_TIMESTAMP WHERE id = ?', p.id);
     audit({ userId: uid(req), projectId: p.id, entity: 'project', entityId: p.id, action: 'status', details: { from: p.status, to: b.status } });
+    // Entschieden → offene Wiedervorlagen erledigen, sonst wird weiter ans Nachfassen erinnert
+    if (FINAL_STATUS.includes(b.status)) run("UPDATE followups SET status = 'erledigt', result = ?, done_at = ? WHERE project_id = ? AND status = 'offen'", b.status, new Date().toISOString(), p.id);
   }
   if (b.mode && b.mode !== p.mode) audit({ userId: uid(req), projectId: p.id, entity: 'project', entityId: p.id, action: 'modus', details: { from: p.mode, to: b.mode } });
   res.json(get('SELECT * FROM projects WHERE id = ?', p.id));
 });
 
-r.delete('/projects/:id', (req, res) => {
+r.delete('/projects/:id', requireAdmin, (req, res) => {
   run('DELETE FROM projects WHERE id = ?', req.params.id);
   audit({ userId: uid(req), entity: 'project', entityId: Number(req.params.id), action: 'gelöscht' });
   res.json({ ok: true });
@@ -164,10 +159,13 @@ r.post('/projects/:id/documents', upload.array('files', 20), (req, res) => {
   const ids = req.files.map((f) => saveDocument({ buf: f.buffer, filename: fixName(f), mime: f.mimetype || mimeFor(fixName(f)), projectId: Number(req.params.id), category: req.body.category || 'sonstiges', note: req.body.note, userId: uid(req) }));
   res.json(all(`SELECT * FROM documents WHERE id IN (${ids.join(',')})`));
 });
+// Nur harmlose Formate direkt im Browser anzeigen – alles andere (HTML, SVG, XML …) wird heruntergeladen
+const INLINE_MIME = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain'];
 r.get('/documents/:id/download', (req, res) => {
   const { doc, buf } = readDocument(req.params.id);
-  if (req.query.inline) {
-    res.setHeader('Content-Type', doc.mime || mimeFor(doc.filename));
+  const mime = (doc.mime || mimeFor(doc.filename)).split(';')[0].trim().toLowerCase();
+  if (req.query.inline && INLINE_MIME.includes(mime)) {
+    res.setHeader('Content-Type', mime);
     res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(doc.filename)}`);
     return res.send(buf);
   }

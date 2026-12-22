@@ -1,7 +1,8 @@
 // Positionsdetails: Prüfhinweise, Texte, Produkt, Preis/Kalkulation, Varianten, Preishistorie, Anfragen
 import { useEffect, useState } from 'react';
 import { api } from '../api.js';
-import { Badge, Field, NumInput, TextInput, useAction, useLoad } from './ui.jsx';
+import { Badge, Field, NumInput, TextInput, useAction, useAsk, useLoad } from './ui.jsx';
+import Icon from './Icon.jsx';
 import { calcPosition, POS_TYPES } from '../../../shared/pricing.js';
 import { fmtDate, fmtEUR, fmtNum, fmtPct, KNOWN_UNITS } from '../../../shared/format.js';
 import { GROUP_NAMES, groupsForMode } from '../../../shared/groups.js';
@@ -10,6 +11,7 @@ import { requestStatusLabel } from '../../../shared/status.js';
 export default function PositionDrawer({ id, mode, suppliers, onClose, onChanged, onPrev, onNext, onRequest }) {
   const { data, reload } = useLoad(`/positions/${id}/detail`, [id]);
   const [run] = useAction();
+  const ask = useAsk();
   const lv = useLoad(data ? `/lvs/${data.position.lv_id}` : null, [data?.position.lv_id]);
   const products = useLoad('/products');
   useEffect(() => {
@@ -38,17 +40,17 @@ export default function PositionDrawer({ id, mode, suppliers, onClose, onChanged
         </div>
         <button className="btn sm" disabled={!onPrev} onClick={onPrev} title="Vorherige (↑)">↑</button>
         <button className="btn sm" disabled={!onNext} onClick={onNext} title="Nächste (↓)">↓</button>
-        <button className="btn sm ghost" onClick={onClose}>✕</button>
+        <button className="btn sm ghost" onClick={onClose} aria-label="Schließen"><Icon name="x" /></button>
       </div>
       <div className="db stack">
         {(p.flags || []).length > 0 && (
           <div>
-            <h3>Prüfhinweise</h3>
+            <h3>Bitte prüfen</h3>
             {p.flags.map((f) => (
               <div key={f.key} className={`flag ${f.resolved ? 'done' : f.severity}`}>
-                <span>{f.severity === 'info' ? 'ℹ' : '⚠'}</span>
+                <Icon name={f.severity === 'info' ? 'info' : 'alert'} size={16} />
                 <div className="grow">{f.msg}{f.suggestion && <div className="muted small">Vorschlag: {f.suggestion}</div>}</div>
-                <button className="btn sm" onClick={async () => { await run(() => api.post(`/positions/${p.id}/flags/${f.key}`, { resolved: !f.resolved })); reload(); onChanged?.(); }}>{f.resolved ? 'wieder öffnen' : '✓ geprüft'}</button>
+                <button className="btn sm" onClick={async () => { await run(() => api.post(`/positions/${p.id}/flags/${f.key}`, { resolved: !f.resolved })); reload(); onChanged?.(); }}>{f.resolved ? 'wieder öffnen' : 'Passt so'}</button>
               </div>
             ))}
           </div>
@@ -56,7 +58,7 @@ export default function PositionDrawer({ id, mode, suppliers, onClose, onChanged
 
         <div className="card">
           <h3>Preis & Kalkulation</h3>
-          {lastPrice && <div className="callout" style={{ marginBottom: 10 }}>📈 Letzter EK: <b>{fmtEUR(lastPrice.price)}/{lastPrice.unit || p.unit || 'ME'}</b> – {fmtDate(lastPrice.date)} · {lastPrice.supplier_name || '?'}{lastPrice.project_name ? ` · ${lastPrice.project_name}` : ''} <button className="btn sm" onClick={() => save({ ek: lastPrice.price, supplier_id: lastPrice.supplier_id || p.supplier_id, price_source: 'historie' })}>übernehmen</button></div>}
+          {lastPrice && <div className="callout" style={{ marginBottom: 10 }}>Zuletzt bezahlt: <b>{fmtEUR(lastPrice.price)}/{lastPrice.unit || p.unit || 'ME'}</b> – {fmtDate(lastPrice.date)} · {lastPrice.supplier_name || '?'}{lastPrice.project_name ? ` · ${lastPrice.project_name}` : ''} <button className="btn sm" onClick={() => save({ ek: lastPrice.price, supplier_id: lastPrice.supplier_id || p.supplier_id, price_source: 'historie', price_date: lastPrice.date })}>übernehmen</button></div>}
           <div className="grid g3">
             <Field label="Lieferant"><select value={p.supplier_id || ''} onChange={(e) => save({ supplier_id: e.target.value ? Number(e.target.value) : null })}><option value="">–</option>{suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></Field>
             <Field label="EK je Einheit €"><NumInput className="" value={p.ek} onCommit={(v) => save({ ek: v })} /></Field>
@@ -67,16 +69,16 @@ export default function PositionDrawer({ id, mode, suppliers, onClose, onChanged
           </div>
           <table className="t" style={{ marginTop: 10 }}><tbody>
             <tr><td>Einstandspreis</td><td className="num">{c.einstand !== null ? fmtNum(c.einstand, 2) : '–'} €</td><td>Verkaufspreis (EP)</td><td className="num"><b>{c.vk !== null ? fmtEUR(c.vk) : '–'}</b></td></tr>
-            <tr><td>Deckungsbeitrag / ME</td><td className="num">{c.db !== null ? fmtNum(c.db, 2) : '–'} €</td><td>Marge</td><td className="num" style={{ color: c.below_min ? 'var(--red)' : undefined }}>{fmtPct(c.margin_pct)}{c.below_min ? ' ⚠ unter Mindestwert' : ''}</td></tr>
-            <tr><td>Positionssumme</td><td className="num"><b>{fmtEUR(c.total)}</b></td><td>DB gesamt</td><td className="num">{fmtEUR(c.db_total)}</td></tr>
+            <tr><td>Gewinn je Einheit</td><td className="num">{c.db !== null ? fmtNum(c.db, 2) : '–'} €</td><td>Marge</td><td className="num" style={{ color: c.below_min ? 'var(--red)' : undefined }}>{fmtPct(c.margin_pct)}{c.below_min ? ' (unter Mindestmarge)' : ''}</td></tr>
+            <tr><td>Positionssumme</td><td className="num"><b>{fmtEUR(c.total)}</b></td><td>Gewinn gesamt</td><td className="num">{fmtEUR(c.db_total)}</td></tr>
           </tbody></table>
           <Field label="Text im Angebot (erscheint unter der Position)" style={{ marginTop: 10 }}><TextInput value={p.offer_note || ''} onCommit={(v) => save({ offer_note: v || null })} placeholder="z. B. Angeboten: Rechteckpflaster Fabrikat Muster, grau" /></Field>
           {p.price_source && <div className="muted small">Preisquelle: {p.price_source}{p.price_date ? ` · ${fmtDate(p.price_date)}` : ''}</div>}
         </div>
 
         <div className="card">
-          <div className="row between"><h3>Anfragen</h3><button className="btn primary" onClick={() => onRequest(p)}>📞 / ✉ Lieferant anfragen</button></div>
-          {data.requests.length ? data.requests.map((r) => <div key={r.id} className="row between"><span>{r.supplier_name} · {r.channel === 'telefon' ? '📞' : '✉'}</span><Badge color={['preis_erhalten', 'vollstaendig'].includes(r.status) ? 'green' : r.status === 'rueckfrage' ? 'red' : 'yellow'}>{requestStatusLabel(r.status)}</Badge></div>) : <div className="muted small">Noch nicht angefragt.</div>}
+          <div className="row between"><h3>Lieferanten</h3><button className="btn primary" onClick={() => onRequest(p)}><Icon name="mail" size={16} /> Preis anfragen</button></div>
+          {data.requests.length ? data.requests.map((r) => <div key={r.id} className="row between"><span>{r.supplier_name} · {r.channel === 'telefon' ? 'Telefon' : 'Mail'}</span><Badge color={['preis_erhalten', 'vollstaendig'].includes(r.status) ? 'green' : r.status === 'rueckfrage' ? 'red' : 'yellow'}>{requestStatusLabel(r.status)}</Badge></div>) : <div className="muted small">Noch nicht angefragt.</div>}
           {data.suggestions.length > 0 && <div style={{ marginTop: 8 }}><div className="muted small">Vorgeschlagene Lieferanten:</div><div className="row">{data.suggestions.map((s) => <button key={s.supplier_id} className={`pill ${p.supplier_id === s.supplier_id ? 'on' : ''}`} title={s.reasons.join(', ')} onClick={() => save({ supplier_id: s.supplier_id })}>{s.name}</button>)}</div></div>}
         </div>
 
@@ -102,13 +104,13 @@ export default function PositionDrawer({ id, mode, suppliers, onClose, onChanged
               <select value={p.product_id || ''} onChange={(e) => save({ product_id: e.target.value ? Number(e.target.value) : null })}><option value="">–</option>{(products.data || []).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
             </Field>
           </div>
-          {!p.product_id && <button className="btn sm" style={{ marginTop: 8 }} onClick={async () => { await run(() => api.post('/products', { name: p.short_text, group_name: p.group_name, unit: p.unit, mode, position_id: p.id }), 'Produkt angelegt und zugeordnet'); reload(); products.reload(); onChanged?.(); }}>＋ Produkt aus Positionstext anlegen</button>}
+          {!p.product_id && <button className="btn sm" style={{ marginTop: 8 }} onClick={async () => { await run(() => api.post('/products', { name: p.short_text, group_name: p.group_name, unit: p.unit, mode, position_id: p.id }), 'Produkt angelegt und zugeordnet'); reload(); products.reload(); onChanged?.(); }}>Als Produkt merken</button>}
           <Field label="Kurztext" style={{ marginTop: 10 }}><TextInput value={p.short_text || ''} onCommit={(v) => save({ short_text: v })} /></Field>
           <Field label="Langtext" style={{ marginTop: 10 }}><TextInput multiline rows={6} value={p.long_text || ''} onCommit={(v) => save({ long_text: v })} /></Field>
           <Field label="Interne Notiz" style={{ marginTop: 10 }}><TextInput value={p.notes || ''} onCommit={(v) => save({ notes: v })} /></Field>
           <div className="row between" style={{ marginTop: 10 }}>
             <span className="muted small">Erkennungssicherheit: {p.confidence !== null ? `${Math.round(p.confidence * 100)} %` : '–'}</span>
-            <button className="btn sm danger" onClick={async () => { if (confirm('Position löschen?')) { await run(() => api.del(`/positions/${p.id}`)); onChanged?.(); onClose(); } }}>Position löschen</button>
+            <button className="btn sm danger" onClick={async () => { if (await ask({ title: 'Position löschen?', text: p.short_text, ok: 'Löschen', danger: true })) { await run(() => api.del(`/positions/${p.id}`)); onChanged?.(); onClose(); } }}>Position löschen</button>
           </div>
         </div>
 

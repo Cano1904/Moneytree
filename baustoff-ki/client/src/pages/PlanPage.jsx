@@ -4,12 +4,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import * as pdfjs from 'pdfjs-dist';
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { api, docUrl } from '../api.js';
-import { Badge, Dropzone, Empty, Field, Seg, Tabs, useAction, useLoad } from '../components/ui.jsx';
+import { Badge, Dropzone, Empty, Field, Seg, Tabs, useAction, useAsk, useLoad, useToast } from '../components/ui.jsx';
+import Icon from '../components/Icon.jsx';
+import { useApp } from '../App.jsx';
 import ProjectPicker from '../components/ProjectPicker.jsx';
 import CalcForm from '../components/CalcForm.jsx';
 import MaterialList from '../components/MaterialList.jsx';
 import { CALCULATORS, getCalculator } from '../../../shared/calculators.js';
-import { fmtNum } from '../../../shared/format.js';
+import { fmtNum, parseNum } from '../../../shared/format.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -24,39 +26,38 @@ export default function PlanPage() {
 }
 
 function PlanStart() {
-  const [project, setProject] = useState(null);
-  const [pick, setPick] = useState(true);
+  const [file, setFile] = useState(null);
   const [run, busy] = useAction();
   const nav = useNavigate();
+  const recent = useLoad('/plans');
+  const upload = async (p) => { const f = file; setFile(null); const r = await run(() => api.upload(`/projects/${p.id}/plans`, f)); if (r) nav(`/plan/${r.id}`); };
   return (
     <div className="page">
-      <h1>Plan analysieren</h1>
-      <div className="muted" style={{ marginBottom: 12 }}>Bauplan hochladen → Maße per KI lesen oder selbst messen → Rechner → Materialliste → als LV ins Projekt.</div>
-      {project ? (
-        <div className="card">
-          <div className="row between"><div>Projekt: <b>{project.name}</b></div><button className="btn sm" onClick={() => setPick(true)}>ändern</button></div>
-          <div style={{ marginTop: 12 }}><Dropzone camera accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={busy} onFiles={async (f) => { const r = await run(() => api.upload(`/projects/${project.id}/plans`, f[0])); if (r) nav(`/plan/${r.id}`); }} label={busy ? 'Lade hoch …' : 'Plan hier ablegen (PDF, PNG, JPG)'} hint="Grundriss, Detail-, Terrassen-, Balkon-, Bewehrungs- oder Lageplan" /></div>
-        </div>
-      ) : <Empty>Bitte Projekt wählen.</Empty>}
-      {pick && <ProjectPicker title="Plan analysieren – Projekt wählen" onClose={() => setPick(false)} onPick={(p) => { setProject(p); setPick(false); }} />}
+      <div className="head"><div><h1>Plan ausmessen</h1><div className="muted">Plan hochladen, Flächen und Längen messen, Material berechnen und als LV übernehmen.</div></div></div>
+      <div className="card"><Dropzone camera accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={busy} onFiles={(f) => setFile(f[0])} label={busy ? 'Plan wird geladen …' : 'Plan hier ablegen oder antippen'} hint="PDF oder Foto" /></div>
+      {recent.data?.length > 0 && <div className="card"><h2>Zuletzt ausgemessen</h2><div className="list">{recent.data.map((p) => <div key={p.id} className="row between"><Link to={`/plan/${p.id}`}>{p.name}</Link><span className="muted small">{p.project_name}</span></div>)}</div></div>}
+      {file && <ProjectPicker title="Zu welchem Bauvorhaben gehört der Plan?" onClose={() => setFile(null)} onPick={upload} />}
     </div>
   );
 }
 
 function PlanWork({ id }) {
   const { data: plan, setData } = useLoad(`/plans/${id}`, [id]);
-  const [tab, setTab] = useState('ki');
+  const [chosen, setTab] = useState(null);
   const [calc, setCalc] = useState({ id: null, initial: {}, note: '' });
   const [checked, setChecked] = useState(false);
   const [hint, setHint] = useState('');
   const [answers, setAnswers] = useState({});
   const [run, busy] = useAction();
   const ai = useLoad('/ai/status');
+  const toast = useToast();
+  const { showHochbau } = useApp();
   if (!plan) return <div className="page muted">Lade …</div>;
   const ms = plan.measurements || [];
   const items = plan.runs || [];
   const save = async (patch) => { setData({ ...plan, ...patch }); await run(() => api.patch(`/plans/${id}`, patch)); };
   const addMeasure = (m) => save({ measurements: [...ms, ...[].concat(m).map((x) => ({ id: uid(), confirmed: true, ...x }))] });
+  const tab = chosen || (ai.data?.enabled ? 'ki' : 'masse');
   const a = plan.analysis || {};
   const openSuggestion = (s) => {
     const initial = {};
@@ -68,29 +69,32 @@ function PlanWork({ id }) {
     setTab('rechner');
   };
   const useMeasure = (m) => {
-    const c = calc.id ? getCalculator(calc.id) : null;
+    // Ohne gewählten Rechner den üblichen nehmen: Fläche → Pflaster, Länge → Bordsteine
+    const calcId = calc.id || { flaeche: 'pflaster', laenge: 'bordsteine' }[m.kind];
+    const c = calcId ? getCalculator(calcId) : null;
     const key = c?.fields.find((f) => (m.kind === 'flaeche' && f.key === 'flaeche') || (m.kind === 'laenge' && ['laenge', 'wandL'].includes(f.key)))?.key;
-    if (!c || !key) return alert('Bitte zuerst einen passenden Rechner wählen (z. B. Pflaster für Flächen, Bordsteine/Rohre/Rinnen für Längen).');
-    setCalc({ ...calc, initial: { ...calc.initial, [key]: m.value }, note: `Maß „${m.label}“`, fromAi: calc.fromAi || m.source_type === 'ki' });
+    if (!c || !key) { toast('Dieses Maß passt nicht zum gewählten Rechner – bitte unter „Berechnung“ einen anderen wählen', 'err'); return; }
+    setTab('rechner');
+    setCalc({ ...calc, id: calcId, initial: { ...calc.initial, [key]: m.value }, note: `Maß „${m.label}“`, fromAi: calc.fromAi || m.source_type === 'ki' });
   };
   return (
     <div className="page">
       <div className="head">
-        <div><div className="muted small"><Link to={`/projekte/${plan.project_id}?tab=plaene`}>{plan.project_name}</Link> › Plan</div><h1>📐 {plan.name}</h1></div>
-        <div className="row">{plan.document_id && <a className="btn" href={docUrl(plan.document_id)} target="_blank" rel="noreferrer">Original öffnen</a>}</div>
+        <div><div className="muted small"><Link to={`/projekte/${plan.project_id}?tab=unterlagen`}>{plan.project_name}</Link> › Plan</div><h1>{plan.name}</h1></div>
+        <div className="row">{plan.document_id && <a className="btn" href={docUrl(plan.document_id)} target="_blank" rel="noreferrer">Original ansehen</a>}</div>
       </div>
       <div className="grid plan-layout">
         <PlanViewer docId={plan.document_id} mime={plan.mime} measurements={ms} onAdd={addMeasure} onCalibrate={(c) => save({ measurements: [...ms.filter((m) => m.kind !== 'kalibrierung'), { id: 'calib', kind: 'kalibrierung', label: 'Kalibrierung', ...c }] })} />
         <div className="stack">
-          <Tabs tabs={[{ id: 'ki', label: '🤖 KI-Analyse' }, { id: 'masse', label: 'Maße', count: ms.filter((m) => m.kind !== 'kalibrierung').length }, { id: 'rechner', label: 'Berechnung' }, { id: 'liste', label: 'Materialliste', count: items.length }]} value={tab} onChange={setTab} />
+          <Tabs tabs={[{ id: 'ki', label: 'Automatisch lesen' }, { id: 'masse', label: 'Maße', count: ms.filter((m) => m.kind !== 'kalibrierung').length }, { id: 'rechner', label: 'Berechnung' }, { id: 'liste', label: 'Materialliste', count: items.length }]} value={tab} onChange={setTab} />
           {tab === 'ki' && (
             <div className="card stack">
-              {!ai.data?.enabled && <div className="callout warn">KI ist nicht konfiguriert. Maße mit dem Messwerkzeug (links) ermitteln oder unter „Maße“ manuell erfassen.</div>}
+              {!ai.data?.enabled && <div className="callout warn">Automatisches Lesen braucht die KI (unter Einstellungen). Sie können die Maße jederzeit selbst im Plan messen.</div>}
               <Field label="Hinweis für die KI (optional)"><input value={hint} onChange={(e) => setHint(e.target.value)} placeholder="z. B. „Terrasse mit Platten 60×60 auf Stelzlagern“" /></Field>
-              <button className="btn primary" disabled={busy || !ai.data?.enabled} onClick={async () => { const r = await run(() => api.post(`/plans/${id}/analyze`, { hint }), 'Plan analysiert – Werte bitte prüfen'); if (r) setData(r); }}>{busy ? '⏳ Analysiere …' : 'Plan per KI analysieren'}</button>
+              <button className="btn primary" disabled={busy || !ai.data?.enabled} onClick={async () => { const r = await run(() => api.post(`/plans/${id}/analyze`, { hint }), 'Plan analysiert – Werte bitte prüfen'); if (r) setData(r); }}>{busy ? 'Plan wird gelesen …' : 'Maße aus dem Plan lesen'}</button>
               {a.plan_type && <>
                 <div><b>{a.plan_type}</b>{a.scale ? ` · Maßstab ${a.scale}` : ' · Maßstab nicht angegeben'}</div>
-                {a.questions?.length > 0 && <div className="callout warn"><b>Rückfragen (nicht eindeutig bestimmbar):</b>{a.questions.map((q, i) => <div key={q} className="row" style={{ marginTop: 6 }}><span className="grow">❓ {q}</span><input style={{ width: 110 }} placeholder="Wert" value={answers[i] || ''} onChange={(e) => setAnswers({ ...answers, [i]: e.target.value })} /><button className="btn sm" disabled={!answers[i]} onClick={() => { addMeasure({ label: q.slice(0, 80), kind: 'sonstiges', value: Number(String(answers[i]).replace(',', '.')) || null, unit: '', source: `Antwort Benutzer: ${answers[i]}`, source_type: 'manuell' }); setAnswers({ ...answers, [i]: '' }); }}>übernehmen</button></div>)}</div>}
+                {a.questions?.length > 0 && <div className="callout warn"><b>Rückfragen (nicht eindeutig bestimmbar):</b>{a.questions.map((q, i) => <div key={q} className="row" style={{ marginTop: 6 }}><span className="grow">{q}</span><input style={{ width: 110 }} placeholder="Wert" value={answers[i] || ''} onChange={(e) => setAnswers({ ...answers, [i]: e.target.value })} /><button className="btn sm" disabled={!answers[i]} onClick={() => { addMeasure({ label: q.slice(0, 80), kind: 'sonstiges', value: Number(String(answers[i]).replace(',', '.')) || null, unit: '', source: `Antwort Benutzer: ${answers[i]}`, source_type: 'manuell' }); setAnswers({ ...answers, [i]: '' }); }}>übernehmen</button></div>)}</div>}
                 {a.components?.length > 0 && <div><div className="muted small">Erkannte Bauteile</div><ul className="small">{a.components.map((c) => <li key={c.name}><b>{c.name}</b>: {c.details}</li>)}</ul></div>}
                 {a.suggestions?.length > 0 && <div><div className="muted small">Vorgeschlagene Berechnungen</div>{a.suggestions.map((s, i) => <div key={i} className="row between" style={{ marginTop: 6 }}><span>{getCalculator(s.calculator)?.name}: <span className="muted small">{s.reason}</span></span><button className="btn sm" onClick={() => openSuggestion(s)}>Rechner öffnen</button></div>)}</div>}
               </>}
@@ -99,7 +103,7 @@ function PlanWork({ id }) {
           {tab === 'masse' && <Measures ms={ms} save={save} useMeasure={useMeasure} addMeasure={addMeasure} />}
           {tab === 'rechner' && (
             <div className="card stack">
-              <Field label="Rechner"><select value={calc.id || ''} onChange={(e) => setCalc({ id: e.target.value, initial: {}, note: '' })}><option value="">Bitte wählen …</option>{CALCULATORS.map((c) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}</select></Field>
+              <Field label="Rechner"><select value={calc.id || ''} onChange={(e) => setCalc({ id: e.target.value, initial: {}, note: '' })}><option value="">Bitte wählen …</option>{CALCULATORS.filter((c) => showHochbau || c.modes[0] === 'galabau').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
               {calc.id && <>
                 {calc.fromAi && <label className="row callout warn"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> Ich habe die übernommenen KI-Werte mit dem Plan abgeglichen.</label>}
                 <CalcForm calcId={calc.id} initial={calc.initial} sourceNote={calc.note} onAdd={(res, values) => {
@@ -123,20 +127,20 @@ function Measures({ ms, save, useMeasure, addMeasure }) {
   const upd = (mid, patch) => save({ measurements: ms.map((x) => (x.id === mid ? { ...x, ...patch } : x)) });
   return (
     <div className="card stack">
-      {list.length ? <table className="t"><thead><tr><th>✓</th><th>Maß</th><th className="num">Wert</th><th>Quelle</th><th /></tr></thead><tbody>
+      {list.length ? <table className="t"><thead><tr><th>geprüft</th><th>Maß</th><th className="num">Wert</th><th>Quelle</th><th /></tr></thead><tbody>
         {list.map((x) => <tr key={x.id}>
           <td><input type="checkbox" checked={Boolean(x.confirmed)} onChange={(e) => upd(x.id, { confirmed: e.target.checked })} title="vom Benutzer bestätigt" /></td>
           <td>{x.label}<div className="small">{x.source_type === 'ki' ? <Badge color={x.confirmed ? 'green' : 'yellow'}>KI {Math.round((x.confidence || 0) * 100)} %</Badge> : <Badge color="blue">{x.source_type}</Badge>}</div></td>
           <td className="num"><input className="cell" value={x.value ?? ''} onChange={(e) => upd(x.id, { value: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')), confirmed: true })} /> {x.unit}</td>
           <td className="small">{x.value === null ? <span style={{ color: 'var(--red)' }}>nicht eindeutig bestimmbar</span> : x.source}</td>
-          <td className="nowrap"><button className="btn sm" disabled={x.value === null} onClick={() => useMeasure(x)}>→ Rechner</button> <button className="btn sm ghost" onClick={() => save({ measurements: ms.filter((y) => y.id !== x.id) })}>✕</button></td>
+          <td className="nowrap"><button className="btn sm" disabled={x.value === null} onClick={() => useMeasure(x)}>Berechnen</button> <button className="btn sm ghost" aria-label="Maß löschen" onClick={() => save({ measurements: ms.filter((y) => y.id !== x.id) })}><Icon name="trash" size={15} /></button></td>
         </tr>)}
       </tbody></table> : <Empty>Noch keine Maße. Links im Plan messen oder unten eintragen.</Empty>}
       <div className="row">
         <input style={{ width: 160 }} placeholder="Bezeichnung" value={m.label} onChange={(e) => setM({ ...m, label: e.target.value })} />
         <select style={{ width: 120 }} value={m.kind} onChange={(e) => setM({ ...m, kind: e.target.value })}>{Object.keys(KIND_UNIT).map((k) => <option key={k} value={k}>{k}</option>)}</select>
         <input style={{ width: 90 }} placeholder="Wert" value={m.value} onChange={(e) => setM({ ...m, value: e.target.value })} />
-        <button className="btn" disabled={!m.label || m.value === ''} onClick={() => { addMeasure({ label: m.label, kind: m.kind, value: Number(m.value.replace(',', '.')), unit: KIND_UNIT[m.kind], source: 'manuell eingegeben', source_type: 'manuell' }); setM({ label: '', kind: m.kind, value: '' }); }}>＋ Maß</button>
+        <button className="btn" disabled={!m.label || m.value === ''} onClick={() => { addMeasure({ label: m.label, kind: m.kind, value: Number(m.value.replace(',', '.')), unit: KIND_UNIT[m.kind], source: 'manuell eingegeben', source_type: 'manuell' }); setM({ label: '', kind: m.kind, value: '' }); }}><Icon name="plus" size={16} /> Maß</button>
       </div>
     </div>
   );
@@ -154,6 +158,8 @@ function PlanViewer({ docId, mime, measurements, onAdd, onCalibrate }) {
   const [tool, setTool] = useState('none');
   const [pts, setPts] = useState([]);
   const [err, setErr] = useState(null);
+  const ask = useAsk();
+  const name = (title, initial, text) => ask({ title, text, input: 'Bezeichnung', initial, ok: 'Speichern' });
   const calib = measurements.find((m) => m.kind === 'kalibrierung' && m.page === pageNo) || measurements.find((m) => m.kind === 'kalibrierung');
   const pxPerM = calib?.value || null;
   const isPdf = mime === 'application/pdf';
@@ -178,23 +184,23 @@ function PlanViewer({ docId, mime, measurements, onAdd, onCalibrate }) {
     return () => { cancel = true; };
   }, [docId, isPdf, pageNo]);
   const pos = (e) => { const r = e.currentTarget.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * size.w, y: ((e.clientY - r.top) / r.height) * size.h }; };
-  const finish = (points = pts) => {
+  const finish = async (points = pts) => {
     const cal = `Kalibrierung ${fmtNum(calib?.real || 0)} m`;
     if (tool === 'kalibrieren' && points.length === 2) {
-      const real = Number(String(prompt('Wie lang ist diese Strecke in der Realität (Meter)?') || '').replace(',', '.'));
-      if (real > 0) onCalibrate({ value: dist(points[0], points[1]) / real, real, unit: 'px/m', page: pageNo, source: `${fmtNum(dist(points[0], points[1]), 0)} px = ${real} m`, source_type: 'messung', geom: { type: 'linie', pts: points, page: pageNo } });
+      const real = parseNum(await ask({ title: 'Wie lang ist diese Strecke in echt?', input: 'Länge in Metern', inputMode: 'decimal', ok: 'Maßstab setzen' }));
+      if (real > 0) { setTool('flaeche'); onCalibrate({ value: dist(points[0], points[1]) / real, real, unit: 'px/m', page: pageNo, source: `${fmtNum(dist(points[0], points[1]), 0)} px = ${real} m`, source_type: 'messung', geom: { type: 'linie', pts: points, page: pageNo } }); }
     } else if (tool === 'strecke' && points.length === 2) {
       const v = dist(points[0], points[1]) / pxPerM;
-      const label = prompt(`Strecke: ${fmtNum(v)} m – Bezeichnung?`, 'Strecke');
+      const label = await name(`${fmtNum(v)} m gemessen`, 'Strecke');
       if (label !== null) onAdd({ label, kind: 'laenge', value: Math.round(v * 100) / 100, unit: 'm', source: `Messung im Plan (${cal})`, source_type: 'messung', geom: { type: 'linie', pts: points, page: pageNo } });
     } else if (tool === 'linie' && points.length >= 2) {
       const v = polyLen(points) / pxPerM;
-      const label = prompt(`Länge: ${fmtNum(v)} m – Bezeichnung?`, 'Länge');
+      const label = await name(`${fmtNum(v)} m gemessen`, 'Länge');
       if (label !== null) onAdd({ label, kind: 'laenge', value: Math.round(v * 100) / 100, unit: 'm', source: `Polylinie ${points.length} Punkte (${cal})`, source_type: 'messung', geom: { type: 'linie', pts: points, page: pageNo } });
     } else if (tool === 'flaeche' && points.length >= 3) {
       const v = polyArea(points) / (pxPerM * pxPerM);
       const per = (polyLen(points) + dist(points.at(-1), points[0])) / pxPerM;
-      const label = prompt(`Fläche: ${fmtNum(v)} m² (Umfang ${fmtNum(per)} m) – Bezeichnung?`, 'Fläche');
+      const label = await name(`${fmtNum(v)} m² gemessen`, 'Fläche', `Umfang ${fmtNum(per)} m`);
       if (label !== null) {
         onAdd([
           { label, kind: 'flaeche', value: Math.round(v * 100) / 100, unit: 'm²', source: `Polygon ${points.length} Punkte (${cal})`, source_type: 'messung', geom: { type: 'flaeche', pts: points, page: pageNo } },
@@ -202,7 +208,7 @@ function PlanViewer({ docId, mime, measurements, onAdd, onCalibrate }) {
         ]);
       }
     } else if (tool === 'zaehlen' && points.length) {
-      const label = prompt(`${points.length} gezählt – Bezeichnung?`, 'Anzahl');
+      const label = await name(`${points.length} Stück gezählt`, 'Anzahl');
       if (label !== null) onAdd({ label, kind: 'anzahl', value: points.length, unit: 'St', source: 'Gezählt im Plan', source_type: 'messung', geom: { type: 'punkte', pts: points, page: pageNo } });
     }
     setPts([]);
@@ -220,14 +226,14 @@ function PlanViewer({ docId, mime, measurements, onAdd, onCalibrate }) {
   return (
     <div className="card stack">
       <div className="row">
-        <Seg value={tool} onChange={(t) => { setTool(t); setPts([]); }} options={[{ value: 'none', label: '✋' }, { value: 'kalibrieren', label: '📏 Kalibrieren' }, { value: 'strecke', label: 'Strecke' }, { value: 'linie', label: 'Polylinie' }, { value: 'flaeche', label: 'Fläche' }, { value: 'zaehlen', label: 'Zählen' }]} />
-        {['linie', 'flaeche', 'zaehlen'].includes(tool) && <button className="btn sm primary" disabled={!pts.length} onClick={() => finish()}>✓ Fertig ({pts.length})</button>}
-        {pts.length > 0 && <button className="btn sm" onClick={() => setPts(pts.slice(0, -1))}>↶</button>}
+        <Seg value={tool} onChange={(t) => { setTool(t); setPts([]); }} options={[{ value: 'none', label: 'Ansehen' }, { value: 'kalibrieren', label: 'Maßstab setzen' }, { value: 'strecke', label: 'Strecke' }, { value: 'linie', label: 'Linienzug' }, { value: 'flaeche', label: 'Fläche' }, { value: 'zaehlen', label: 'Zählen' }]} />
+        {['linie', 'flaeche', 'zaehlen'].includes(tool) && <button className="btn sm primary" disabled={!pts.length} onClick={() => finish()}>Fertig ({pts.length})</button>}
+        {pts.length > 0 && <button className="btn sm" onClick={() => setPts(pts.slice(0, -1))}>Punkt zurück</button>}
         <span className="grow" />
         <button className="btn sm" onClick={() => setZoom(zoom / 1.25)}>−</button><span className="small">{Math.round(zoom * 100)} %</span><button className="btn sm" onClick={() => setZoom(zoom * 1.25)}>＋</button>
         {pages > 1 && <select style={{ width: 110 }} value={pageNo} onChange={(e) => setPageNo(Number(e.target.value))}>{Array.from({ length: pages }, (_, i) => <option key={i} value={i + 1}>Seite {i + 1}</option>)}</select>}
       </div>
-      <div className="small">{pxPerM ? <Badge color="green">kalibriert: {calib.source}</Badge> : <Badge color="yellow">nicht kalibriert – zuerst bekannte Strecke (Bemaßung) mit „Kalibrieren“ anklicken</Badge>}{needCal && <span style={{ color: 'var(--red)' }}> · Messen erst nach Kalibrierung möglich</span>}</div>
+      <div className="small">{pxPerM ? <Badge color="green">Maßstab gesetzt: {calib.source}</Badge> : <Badge color="yellow">Zuerst „Maßstab setzen“: Anfang und Ende einer bekannten Strecke antippen</Badge>}{needCal && <span style={{ color: 'var(--red)' }}> · Messen geht erst danach</span>}</div>
       {err && <div className="callout err">{err}</div>}
       <div className="planview" ref={wrapRef}>
         <div style={{ position: 'relative', width: size ? size.w * zoom : 'auto' }}>

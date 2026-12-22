@@ -106,7 +106,7 @@ export function generateLvPdf({ project, customer, offer, positions, settings, m
   doc.font('Helvetica').text(`MwSt. ${settings.vat_pct} %`, 300, y).text(fmtEUR(t.vat), 420, y, { width: 135, align: 'right' }); y += 14;
   doc.font('Helvetica-Bold').text('Summe brutto', 300, y).text(fmtEUR(t.gross), 420, y, { width: 135, align: 'right' }); y += 20;
   if (t.optional) { doc.font('Helvetica').fontSize(8).text(`Bedarfs-/Alternativpositionen sind nicht in der Summe enthalten (Wert: ${fmtEUR(t.optional)}).`, 40, y, { width: 515 }); y = doc.y + 6; }
-  if (t.missing) { doc.font('Helvetica-Bold').fontSize(8).fillColor('#b00').text(`${t.missing} Position(en) ohne Preis oder Menge.`, 40, y); doc.fillColor('#000'); }
+  if (t.missing) { doc.font('Helvetica-Bold').fontSize(8).fillColor('#b00').text(`${t.missing} ${t.missing === 1 ? 'Position' : 'Positionen'} ohne Preis oder Menge.`, 40, y); doc.fillColor('#000'); }
   const range = doc.bufferedPageRange();
   for (let i = range.start; i < range.start + range.count; i++) {
     doc.switchToPage(i);
@@ -156,7 +156,7 @@ export async function overlayOriginal({ originalBuf, positions, settings, minMar
   line('Summe netto', fmtEUR(t.net), bold);
   line(`MwSt. ${settings.vat_pct} %`, fmtEUR(t.vat));
   line('Summe brutto', fmtEUR(t.gross), bold);
-  if (t.missing) line(`${t.missing} Position(en) ohne Preis oder Menge`, null, bold, 9);
+  if (t.missing) line(`${t.missing} ${t.missing === 1 ? 'Position' : 'Positionen'} ohne Preis oder Menge`, null, bold, 9);
   const notes = positions.filter((p) => p.offer_note && p.pos_type !== 'T');
   if (notes.length) { y -= 4; line('Angebotstexte zu Positionen:', null, bold, 8); for (const p of notes) line(safe(`${p.oz || ''}: ${p.offer_note}`).replace(/[^\x20-\x7e\xa0-\xff€–›]/g, '?').slice(0, 110), null, font, 8); }
   if (qtyChanged.length) { y -= 4; line('Abweichende Mengen gegenüber dem Original-LV (GP auf Basis der geänderten Menge):', null, bold, 8); for (const t of qtyChanged) line(safe(t).replace(/[^\x20-\x7e\xa0-\xff€–›→]/g, '?').replace('→', '->'), null, font, 8); }

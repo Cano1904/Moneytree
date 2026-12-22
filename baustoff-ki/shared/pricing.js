@@ -30,16 +30,19 @@ export function calcPosition(p, minMargin = null) {
   return r;
 }
 
-/** Summen über ein LV. Nur Normalpositionen zählen in die Angebotssumme. */
+/**
+ * Summen über ein LV. Nur Normalpositionen zählen in die Angebotssumme.
+ * count/priced/missing zählen alle bepreisbaren Positionen – auch Bedarf/Alternativ brauchen im Angebot einen Einheitspreis.
+ */
 export function calcTotals(positions, { minMargin = null, vatPct = 19 } = {}) {
   const t = { einstand: 0, net: 0, db: 0, count: 0, priced: 0, missing: 0, belowMin: 0, margin_pct: null, vat: 0, gross: 0, optional: 0 };
   for (const p of positions) {
     if (!isPriceable(p)) continue;
     const c = calcPosition(p, minMargin);
-    if (!countsInTotal(p)) { if (c.total !== null) t.optional += c.total; continue; }
     t.count++;
     if (c.total === null) { t.missing++; continue; }
     t.priced++;
+    if (!countsInTotal(p)) { t.optional += c.total; continue; }
     t.net += c.total;
     t.einstand += c.ek_total ?? 0;
     t.db += c.db_total ?? 0;

@@ -15,6 +15,37 @@ export const PROJECT_STATUS = [
 export const STATUS_ORDER = Object.fromEntries(PROJECT_STATUS.map((s, i) => [s.id, i]));
 export const statusLabel = (id) => PROJECT_STATUS.find((s) => s.id === id)?.label || id;
 export const FINAL_STATUS = ['auftrag', 'verloren'];
+
+// Vereinfachte Sicht auf die 11 Status: Wo liegt das LV gerade?
+export const PHASES = [
+  { id: 'arbeit', label: 'In Arbeit', color: 'blue', status: ['neu', 'lv_analysiert', 'preise_vollstaendig', 'kalkulation', 'pruefung'] },
+  { id: 'lieferant', label: 'Beim Lieferanten', color: 'yellow', status: ['anfrage_laeuft'] },
+  { id: 'fertig', label: 'Angebot fertig', color: 'blue', status: ['angebot_fertig'] },
+  { id: 'kunde', label: 'Beim Kunden', color: 'yellow', status: ['versendet', 'nachfassen'] },
+  { id: 'auftrag', label: 'Auftrag', color: 'green', status: ['auftrag'] },
+  { id: 'verloren', label: 'Verloren', color: 'red', status: ['verloren'] },
+];
+export const phaseOf = (status) => PHASES.find((p) => p.status.includes(status)) || PHASES[0];
+
+const pl = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+/**
+ * Der eine nächste Schritt eines LVs. Wird in der Übersicht und auf der LV-Seite angezeigt.
+ * x: { status, positions, missing, openRequests, offer: { sent, stale } | null, followup: 'YYYY-MM-DD' | null, today }
+ */
+export function nextStep(x) {
+  if (FINAL_STATUS.includes(x.status)) return null;
+  if (phaseOf(x.status).id === 'kunde') {
+    const due = x.followup && x.followup <= x.today;
+    return { id: 'nachfassen', tab: 'angebot', label: due || !x.followup ? 'Beim Kunden nachfassen' : 'Angebot liegt beim Kunden', action: 'Ergebnis eintragen', urgent: Boolean(due), waiting: Boolean(x.followup) && !due };
+  }
+  if (!x.positions) return { id: 'lv', tab: 'lv', label: 'LV hochladen', action: 'LV hochladen' };
+  if (x.missing && x.openRequests) return { id: 'warten', tab: 'lieferanten', label: `${pl(x.missing, 'Preis fehlt', 'Preise fehlen')} – Lieferant ist angefragt`, action: 'Anfragen ansehen', waiting: true };
+  if (x.missing) return { id: 'preise', tab: 'lv', label: `Noch ${pl(x.missing, 'Preis', 'Preise')} eintragen`, action: 'Preise eintragen' };
+  if (!x.offer) return { id: 'angebot', tab: 'angebot', label: 'Alle Preise da – Angebot erstellen', action: 'Angebot erstellen' };
+  if (x.offer.stale) return { id: 'angebot_neu', tab: 'angebot', label: 'Preise wurden geändert – Angebot neu erstellen', action: 'Neues Angebot erstellen' };
+  return { id: 'senden', tab: 'angebot', label: 'Angebot an den Kunden senden', action: 'Angebot senden' };
+}
+
 // Nach so vielen Tagen ohne Statuswechsel gilt ein Projekt als "hängt"
 export const STUCK_DAYS = { neu: 1, lv_analysiert: 1, anfrage_laeuft: 3, preise_vollstaendig: 1, kalkulation: 2, pruefung: 1, angebot_fertig: 1, versendet: 10, nachfassen: 3 };
 

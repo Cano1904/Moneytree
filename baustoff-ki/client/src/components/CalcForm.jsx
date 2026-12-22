@@ -1,6 +1,7 @@
 // Generisches Rechner-Formular: Eingaben → deterministische Berechnung mit Formeln, Annahmen und Sicherheit
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Field } from './ui.jsx';
+import Icon from './Icon.jsx';
 import { getCalculator, runCalculator } from '../../../shared/calculators.js';
 import { fmtNum, fmtQty } from '../../../shared/format.js';
 
@@ -25,18 +26,18 @@ export default function CalcForm({ calcId, initial = {}, sourceNote, onAdd }) {
         })}
       </div>
       {Object.keys(initial).length > 0 && <div className="muted small">Blau umrandet: aus Plan/Messung übernommen{sourceNote ? ` (${sourceNote})` : ''} – bitte prüfen.</div>}
-      {res.error ? <div className="callout err">⚠ {res.error}</div> : (
+      {res.error ? <div className="callout err">{res.error}</div> : (
         <>
           {res.layout && <TerracePreview layout={res.layout} />}
           <table className="t"><thead><tr><th>Material</th><th className="num">Menge</th><th>Einheit</th><th>Grundlage</th><th>Sicherheit</th></tr></thead><tbody>
             {res.results.map((r) => <tr key={r.material} style={r.info ? { opacity: 0.65 } : undefined}><td>{r.info ? <>{r.material} <span className="muted small">(Kontrollwert)</span></> : <b>{r.material}</b>}</td><td className="num">{fmtQty(r.qty)}</td><td>{r.unit}</td><td className="small">{r.basis}</td><td><Badge color={certaintyColor(r.certainty)}>{r.certainty}</Badge></td></tr>)}
           </tbody></table>
-          {res.warnings.map((w) => <div key={w} className="flag warn">⚠ {w}</div>)}
-          <details open><summary>Rechenweg & Annahmen</summary>
+          {res.warnings.map((w) => <div key={w} className="flag warn">{w}</div>)}
+          <details><summary>Rechenweg & Annahmen</summary>
             <ul className="small">{res.steps.map((s) => <li key={s}>{s}</li>)}</ul>
             {res.assumptions.length > 0 && <><div className="muted small">Annahmen:</div><ul className="small">{res.assumptions.map((s) => <li key={s}>{s}</li>)}</ul></>}
           </details>
-          {onAdd && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={() => onAdd(res, v)}>＋ Zur Materialliste</button></div>}
+          {onAdd && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={() => onAdd(res, v)}><Icon name="plus" /> Zur Materialliste</button></div>}
         </>
       )}
     </div>
@@ -52,10 +53,10 @@ function RectEditor({ value, onChange }) {
         <div key={i} className="row" style={{ marginTop: 4 }}>
           <span className="small muted">#{i + 1}</span>
           {[['x', 'x'], ['y', 'y'], ['w', 'Breite'], ['d', 'Tiefe']].map(([k, l]) => <label key={k} className="row small">{l}<input style={{ width: 80 }} inputMode="decimal" value={r[k]} onChange={(e) => upd(i, k, e.target.value)} /></label>)}
-          {value.length > 1 && <button className="btn sm ghost" onClick={() => onChange(value.filter((_, j) => j !== i))}>✕</button>}
+          {value.length > 1 && <button className="btn sm ghost" onClick={() => onChange(value.filter((_, j) => j !== i))} aria-label="Rechteck entfernen"><Icon name="x" size={15} /></button>}
         </div>
       ))}
-      <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { const last = value.at(-1) || { x: 0, y: 0, w: 0, d: 0 }; onChange([...value, { x: 0, y: Number(last.y) + Number(last.d), w: 2, d: 2 }]); }}>＋ Rechteck</button>
+      <button className="btn sm" style={{ marginTop: 6 }} onClick={() => { const last = value.at(-1) || { x: 0, y: 0, w: 0, d: 0 }; onChange([...value, { x: 0, y: Number(last.y) + Number(last.d), w: 2, d: 2 }]); }}><Icon name="plus" size={15} /> Rechteck</button>
     </div>
   );
 }

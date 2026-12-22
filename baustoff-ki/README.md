@@ -4,7 +4,17 @@ Web-App, die den Angebotsprozess im Baustoffhandel bündelt und weitgehend autom
 
 **Kundenanfrage → LV/Plan → Materialermittlung → Lieferanten → Preise → Kalkulation → Angebot → PDF → Versand → Archiv → Nachfassen**
 
-Standardmodus ist **Tief- & GaLa-Bau**, **Hochbau** ist als zweiter Modus vollständig integriert (Umschalter oben bzw. je Projekt). Die App erkennt den wahrscheinlichen Bereich eines LVs, überschreibt den gewählten Modus aber nie selbst.
+Emca ist auf **GaLaBau und Tiefbau** ausgelegt. Hochbau (Rechner, Warengruppen, Umschalter) ist vorhanden, aber ausgeblendet, bis er in den Einstellungen eingeschaltet wird.
+
+## So wird damit gearbeitet
+
+1. **Neues LV** (überall erreichbar, Datei auch einfach auf die Übersicht ziehen): Datei ablegen, Kunde eintippen, fertig.
+2. **Preise**: EK eintippen, *Enter*, nächste Position. Zu jeder Position zeigt Emca den zuletzt bezahlten Preis derselben Leistung; ein Klick übernimmt ihn, oder alle bekannten Preise gesammelt.
+3. **Lieferanten**: *Anfragen vorbereiten* ordnet die fehlenden Positionen den passenden Lieferanten zu und schreibt je Lieferant eine Anfrage. Gesendet wird immer von Hand.
+4. **Angebot**: *Angebot erstellen* erzeugt das PDF (Deckblatt + LV) und öffnet direkt den Mail-Entwurf.
+5. **Nachfassen**: Auftrag, später erinnern oder verloren – ein Klick.
+
+Die **Übersicht** zeigt für jedes laufende LV genau einen nächsten Schritt, das Dringendste zuerst.
 
 ## Schnellstart
 
@@ -17,7 +27,7 @@ npm run build      # Oberfläche bauen
 npm start          # http://localhost:3000
 ```
 
-Zum Ausprobieren: **Einstellungen → Demo-Daten laden** (Lieferanten, Produkte, Preishistorie, Wissen und ein Beispielprojekt mit analysiertem LV). Beispieldateien zum Hochladen liegen in `samples/` (PDF-LV, Excel-LV, GAEB X83, Lieferantenangebot).
+Zum Ausprobieren: **Erst mit Beispielen ausprobieren** auf der leeren Übersicht oder *Einstellungen → Beispieldaten laden* (Lieferanten, Produkte, Preishistorie, Wissen und ein Beispielprojekt mit analysiertem LV). Beispieldateien zum Hochladen liegen in `samples/` (PDF-LV, Excel-LV, GAEB X83, Lieferantenangebot).
 
 Entwicklung mit Hot-Reload: `npm run dev` (API auf :3000, Oberfläche auf http://localhost:5173). Tests: `npm test`.
 
@@ -25,8 +35,20 @@ Entwicklung mit Hot-Reload: `npm run dev` (API auf :3000, Oberfläche auf http:/
 |---|---|
 | `PORT` | Port (Standard 3000) |
 | `DATA_DIR` | Ablage für Datenbank und Dokumente (Standard `./data`) |
+| `TRUST_PROXY` | Anzahl der Proxys vor dem Server (Standard 1; bei direktem Zugriff ohne Proxy `0`) |
 | `ANTHROPIC_API_KEY` | Claude-API-Key (alternativ in den Einstellungen hinterlegen) |
 | `ANTHROPIC_MODEL` | Modell (Standard `claude-opus-5-5`) |
+
+## Dauerhaft betreiben
+
+Emca speichert alles (Datenbank, LVs, PDFs) in **einem Ordner** (`DATA_DIR`). Dieser Ordner muss auf einem dauerhaften Laufwerk liegen, sonst sind die Daten nach einem Neustart weg. Hoster, die den Speicher bei jedem Start leeren (z. B. Replit *Autoscale*), sind deshalb nur zum Ausprobieren geeignet.
+
+```bash
+docker build -t emca .
+docker run -d --name emca --restart unless-stopped -p 3000:3000 -v emca-daten:/daten emca
+```
+
+Für den Zugriff von unterwegs gehört ein HTTPS-Proxy davor. Zustandsprüfung: `GET /api/health`. Eine Datensicherung lädt der Administrator unter *Einstellungen → Daten* herunter (Datenbank; die Dokumente liegen in `DATA_DIR`).
 
 ## Anmeldung & Team
 
@@ -47,7 +69,7 @@ Emca ist als **installierbare Web-App (PWA)** gebaut – kein App Store, kein Ma
 2. Auf dem iPhone (im selben WLAN) unter **Einstellungen → iPhone-App einrichten** den QR-Code scannen oder die Adresse in **Safari** öffnen.
 3. **Teilen → „Zum Home-Bildschirm“** – die App startet danach im Vollbild mit eigenem Icon.
 
-Auf dem Handy gibt es eine eigene Oberfläche: untere Navigation (Start, Projekte, Anfragen, Nachfassen, Mehr), Positionen als Karten mit Menge/EK/Aufschlag direkt editierbar, Vollbild-Dialoge, **📷 Foto aufnehmen** für LVs, Lieferantenangebote und Pläne, Telefonnummern zum Antippen und Anrufen.
+Auf dem Handy gibt es eine eigene Oberfläche: untere Navigation (Start, Kunden, Neues LV, LVs, Mehr), Positionen als Karten mit großen Eingabefeldern, Angebot über das Teilen-Menü an die Mail-App, **Foto aufnehmen** für LVs, Lieferantenangebote und Pläne, Telefonnummern zum Antippen und Anrufen.
 
 Für den Zugriff **unterwegs** (außerhalb des WLANs) den Server per HTTPS erreichbar machen (Reverse-Proxy, VPN wie Tailscale o. Ä.) absichern. Unter HTTPS wird zusätzlich ein Service Worker aktiv (schnellerer Start, Oberfläche auch bei kurzem Funkloch).
 

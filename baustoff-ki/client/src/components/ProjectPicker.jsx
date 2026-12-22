@@ -5,8 +5,8 @@ import { Field, Modal, Seg, useAction, useLoad } from './ui.jsx';
 import { useApp } from '../App.jsx';
 import { MODES } from '../../../shared/groups.js';
 
-export function NewProjectForm({ onCreated, submitLabel = 'Projekt anlegen' }) {
-  const { mode } = useApp();
+export function NewProjectForm({ onCreated, submitLabel = 'Anlegen' }) {
+  const { mode, showHochbau } = useApp();
   const [f, setF] = useState({ name: '', customer_name: '', contact_name: '', contact_email: '', contact_phone: '', site: '', mode });
   const customers = useLoad('/customers');
   const [run, busy] = useAction();
@@ -19,7 +19,7 @@ export function NewProjectForm({ onCreated, submitLabel = 'Projekt anlegen' }) {
   return (
     <form onSubmit={submit} className="stack">
       <div className="grid g2">
-        <Field label="Projekt / Bauvorhaben *"><input autoFocus required value={f.name} onChange={set('name')} placeholder="z. B. Außenanlagen Kita Sonnenschein" /></Field>
+        <Field label="Bauvorhaben *"><input autoFocus required value={f.name} onChange={set('name')} placeholder="z. B. Außenanlagen Kita Sonnenschein" /></Field>
         <Field label="Kunde"><input list="cust-list" value={f.customer_name} onChange={set('customer_name')} placeholder="Name oder neu eingeben" /></Field>
         <datalist id="cust-list">{(customers.data || []).map((c) => <option key={c.id} value={c.name} />)}</datalist>
         <Field label="Ansprechpartner"><input value={f.contact_name} onChange={set('contact_name')} placeholder="Herr/Frau …" /></Field>
@@ -28,7 +28,7 @@ export function NewProjectForm({ onCreated, submitLabel = 'Projekt anlegen' }) {
         <Field label="Baustelle"><input value={f.site} onChange={set('site')} /></Field>
       </div>
       <div className="row between">
-        <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={f.mode} onChange={(m) => setF({ ...f, mode: m })} />
+        {showHochbau ? <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={f.mode} onChange={(m) => setF({ ...f, mode: m })} /> : <span />}
         <button className="btn primary" disabled={busy}>{submitLabel}</button>
       </div>
     </form>
@@ -36,17 +36,17 @@ export function NewProjectForm({ onCreated, submitLabel = 'Projekt anlegen' }) {
 }
 
 export default function ProjectPicker({ title, onPick, onClose }) {
-  const [tab, setTab] = useState('new');
+  const [tab, setTab] = useState('existing');
   const [q, setQ] = useState('');
   const list = useLoad(`/projects?limit=50&q=${encodeURIComponent(q)}`, [q]);
   return (
     <Modal title={title} onClose={onClose}>
       <div className="row" style={{ marginBottom: 14 }}>
-        <Seg options={[{ value: 'new', label: '＋ Neues Projekt' }, { value: 'existing', label: 'Bestehendes Projekt' }]} value={tab} onChange={setTab} />
+        <Seg options={[{ value: 'existing', label: 'Vorhandenes' }, { value: 'new', label: 'Neues anlegen' }]} value={tab} onChange={setTab} />
       </div>
       {tab === 'new' ? <NewProjectForm onCreated={onPick} submitLabel="Anlegen & weiter" /> : (
         <div className="stack">
-          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Projekt, Nummer oder Kunde suchen" />
+          <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Bauvorhaben oder Kunde suchen" />
           <div className="list" style={{ maxHeight: 360, overflow: 'auto' }}>
             {(list.data || []).map((p) => (
               <div key={p.id} className="row between" style={{ cursor: 'pointer' }} onClick={() => onPick(p)}>
@@ -54,7 +54,7 @@ export default function ProjectPicker({ title, onPick, onClose }) {
                 <button className="btn sm">Wählen</button>
               </div>
             ))}
-            {list.data?.length === 0 && <div className="muted">Keine Projekte gefunden.</div>}
+            {list.data?.length === 0 && <div className="muted">Nichts gefunden – mit „Neues anlegen“ erstellen.</div>}
           </div>
         </div>
       )}

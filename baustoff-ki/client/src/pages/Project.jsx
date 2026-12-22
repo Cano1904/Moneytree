@@ -1,208 +1,191 @@
+// Ein LV von Anfang bis Ende: Preise → Lieferanten → Angebot, dazu die Unterlagen. Oben steht immer der nächste Schritt.
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, docUrl } from '../api.js';
-import { Badge, Dropzone, Empty, Field, Seg, Tabs, TextInput, useAction, useLoad } from '../components/ui.jsx';
+import { Badge, Dropzone, Empty, Field, Menu, Seg, Tabs, TextInput, useAction, useAsk, useLoad } from '../components/ui.jsx';
+import Icon from '../components/Icon.jsx';
 import LvWorkspace, { LvUpload } from '../components/LvWorkspace.jsx';
 import RequestsPanel from '../components/RequestsPanel.jsx';
 import OfferBuilder from '../components/OfferBuilder.jsx';
-import { PROJECT_STATUS, DOC_CATEGORIES, statusLabel } from '../../../shared/status.js';
+import { PROJECT_STATUS, DOC_CATEGORIES, FINAL_STATUS, nextStep, phaseOf, statusLabel } from '../../../shared/status.js';
 import { MODES } from '../../../shared/groups.js';
-import { fmtDate, fmtDateTime, fmtEUR } from '../../../shared/format.js';
+import { fmtDate, fmtDateTime } from '../../../shared/format.js';
 import { useApp } from '../App.jsx';
+
+// Alte Reiter-Namen (Lesezeichen, Links) auf die vier Bereiche abbilden
+const ALIAS = { anfragen: 'lieferanten', uebersicht: 'unterlagen', plaene: 'unterlagen', akte: 'unterlagen', verlauf: 'unterlagen' };
 
 export default function Project() {
   const { id } = useParams();
   const [sp, setSp] = useSearchParams();
-  const tab = sp.get('tab') || 'uebersicht';
-  const setTab = (t) => setSp({ tab: t });
   const { data: p, reload } = useLoad(`/projects/${id}`, [id]);
   const [run] = useAction();
+  const ask = useAsk();
   const nav = useNavigate();
-  const { refreshCounts, showHochbau } = useApp();
-  const team = useLoad('/users');
-  const patch = async (b) => { await run(() => api.patch(`/projects/${id}`, b)); reload(); refreshCounts?.(); };
+  const { state: navState } = useLocation();
+  const { refreshCounts, showHochbau, isAdmin } = useApp();
   if (!p) return <div className="page muted">Lade …</div>;
-  const missing = p.lvs.reduce((s, l) => s + l.totals.missing, 0);
-  const net = p.lvs.reduce((s, l) => s + l.totals.net, 0);
+  const patch = async (b) => { await run(() => api.patch(`/projects/${id}`, b)); reload(); refreshCounts?.(); };
+  const refresh = async () => { await reload(); refreshCounts?.(); };
+
+  const sum = (k) => p.lvs.reduce((s, l) => s + l.totals[k], 0);
+  const last = p.offers[0];
+  const lastLv = last && p.lvs.find((l) => l.id === last.lv_id);
+  const stale = Boolean(last && lastLv && Math.abs(lastLv.totals.net - last.total_net) > 0.01);
+  const today = new Date().toISOString().slice(0, 10);
+  const followup = p.followups.filter((f) => f.status === 'offen').map((f) => f.due_date).sort()[0] || null;
+  const step = nextStep({ status: p.status, positions: sum('count'), missing: sum('missing'), openRequests: p.requests.filter((r) => r.waiting).length, offer: last ? { sent: last.status === 'versendet', stale } : null, followup, today });
+  const phase = phaseOf(p.status);
+  const raw = sp.get('tab');
+  const tab = ALIAS[raw] || raw || (['fertig', 'kunde'].includes(phase.id) || (FINAL_STATUS.includes(p.status) && last) ? 'angebot' : 'lv');
+  const setTab = (t) => setSp({ tab: t });
   const tabs = [
-    { id: 'uebersicht', label: 'Übersicht' },
-    { id: 'lv', label: 'LV & Kalkulation', count: p.lvs.length },
-    { id: 'anfragen', label: 'Lieferantenanfragen', count: p.requests.length },
-    { id: 'plaene', label: 'Pläne & Material', count: p.plans.length },
-    { id: 'angebot', label: 'Angebot & Versand', count: p.offers.length },
-    { id: 'akte', label: 'Projektakte', count: p.documents.length },
-    { id: 'verlauf', label: 'Notizen & Verlauf' },
+    { id: 'lv', label: 'Preise', icon: 'euro' },
+    { id: 'lieferanten', label: 'Lieferanten', icon: 'truck', count: p.requests.length },
+    { id: 'angebot', label: 'Angebot', icon: 'file', count: p.offers.length },
+    { id: 'unterlagen', label: 'Unterlagen', icon: 'folder' },
   ];
   const showDetect = showHochbau && p.detected_mode && p.detected_mode !== p.mode && p.detected_confidence >= 0.6;
+  const phone = p.contact_phone || p.customer_phone;
   return (
-    <div className="page">
-      <div className="head">
-        <div>
-          <div className="muted small">{p.customer_id ? <Link to={`/kunden/${p.customer_id}`}>{p.customer_name}</Link> : <Link to="/projekte">Projekte</Link>} › {p.number}</div>
+    <div className="page project">
+      <div className="phead">
+        <div className="grow">
+          <div className="row crumbs"><span className="muted small">{p.customer_id ? <Link to={`/kunden/${p.customer_id}`}>{p.customer_name}</Link> : <Link to="/projekte">LVs</Link>}<span className="hide-mobile"> › {p.number}</span></span>
+            <Badge color={phase.color}>{phase.label}</Badge>
+            {p.due_date && phase.id !== 'kunde' && !FINAL_STATUS.includes(p.status) && <Badge color={p.due_date <= today ? 'red' : 'gray'}>Abgabe {fmtDate(p.due_date)}</Badge>}
+          </div>
           <h1>{p.name}</h1>
-          <div className="muted">{p.customer_name || 'ohne Kunde'}{p.contact_name ? ` · ${p.contact_name}` : ''}{p.site ? ` · ${p.site}` : ''}</div>
         </div>
-        <div className="row">
-          {showHochbau && <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={p.mode} onChange={(m) => patch({ mode: m })} />}
-          <select style={{ width: 230 }} value={p.owner_id || ''} onChange={(e) => patch({ owner_id: e.target.value ? Number(e.target.value) : null })} title="Verantwortlich">
-            <option value="">Verantwortlich: –</option>
-            {(team.data || []).filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>Verantwortlich: {u.name}</option>)}
-          </select>
-          <select style={{ width: 200 }} value={p.status} onChange={(e) => patch({ status: e.target.value })}>{PROJECT_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select>
-        </div>
+        <Menu title="Weitere Aktionen" className="ghost" items={[
+          phone && { label: `Anrufen: ${phone}`, icon: 'phone', href: `tel:${phone}` },
+          { label: 'Projektdaten bearbeiten', icon: 'edit', onClick: () => setTab('unterlagen') },
+          !FINAL_STATUS.includes(p.status) && { label: 'Auftrag erhalten', icon: 'check', onClick: () => patch({ status: 'auftrag' }) },
+          !FINAL_STATUS.includes(p.status) && { label: 'Verloren', icon: 'x', onClick: () => patch({ status: 'verloren' }) },
+          FINAL_STATUS.includes(p.status) && { label: 'Wieder öffnen', icon: 'refresh', onClick: () => patch({ status: last?.status === 'versendet' ? 'nachfassen' : 'kalkulation' }) },
+          isAdmin && { label: 'Projekt löschen', icon: 'trash', danger: true, onClick: async () => { if (await ask({ title: `„${p.name}“ löschen?`, text: 'LVs, Preise, Anfragen und Angebote dieses Projekts werden endgültig gelöscht.', ok: 'Endgültig löschen', danger: true }) && await run(() => api.del(`/projects/${id}`), 'Projekt gelöscht')) { refreshCounts?.(); nav(p.customer_id ? `/kunden/${p.customer_id}` : '/projekte'); } } },
+        ]} />
       </div>
       {showDetect && (
         <div className="callout warn" style={{ marginBottom: 12 }}>
-          🤖 Das LV wirkt eher wie <b>{MODES[p.detected_mode].label}</b> ({Math.round(p.detected_confidence * 100)} % Sicherheit). Ihr gewählter Modus bleibt <b>{MODES[p.mode].label}</b>.{' '}
-          <button className="btn sm" onClick={() => patch({ mode: p.detected_mode })}>Modus wechseln</button>
+          Das LV wirkt eher wie <b>{MODES[p.detected_mode].label}</b>. Eingestellt ist <b>{MODES[p.mode].label}</b>.{' '}
+          <button className="btn sm" onClick={() => patch({ mode: p.detected_mode })}>Umstellen</button>
         </div>
       )}
-      <div className="grid g4" style={{ marginBottom: 14 }}>
-        <div className="card kpi"><div className="l">Status</div><div className="v" style={{ fontSize: 18 }}><Badge color={PROJECT_STATUS.find((s) => s.id === p.status)?.color}>{statusLabel(p.status)}</Badge></div></div>
-        <div className="card kpi"><div className="l">Angebotssumme netto</div><div className="v">{fmtEUR(net)}</div></div>
-        <div className="card kpi"><div className="l">Offen (Preis oder Menge fehlt)</div><div className="v" style={{ color: missing ? 'var(--yellow)' : 'var(--green)' }}>{missing}</div></div>
-        <div className="card kpi"><div className="l">Angebote / Versionen</div><div className="v">{p.offers.length}</div></div>
-      </div>
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      {tab === 'uebersicht' && <Overview p={p} patch={patch} setTab={setTab} />}
-      {tab === 'lv' && <LvTab p={p} reloadProject={reload} upload={sp.get('upload') === '1'} lvParam={sp.get('lv')} />}
-      {tab === 'anfragen' && <RequestsPanel projectId={p.id} onChange={reload} />}
-      {tab === 'plaene' && <PlansTab p={p} reload={reload} autoUpload={sp.get('upload') === '1'} nav={nav} />}
-      {tab === 'angebot' && <OfferBuilder project={p} reload={reload} />}
-      {tab === 'akte' && <Akte p={p} reload={reload} />}
-      {tab === 'verlauf' && <History p={p} reload={reload} />}
+      {step && step.tab !== tab && tab !== 'unterlagen' && !(step.id === 'preise') && (
+        <div className={`nextstep ${step.waiting ? 'wait' : ''}`}><Icon name={step.waiting ? 'clock' : 'check'} /><b className="grow">{step.label}</b><button className={`btn ${step.waiting ? '' : 'primary'}`} onClick={() => setTab(step.tab)}>{step.action} <Icon name="arrow" size={16} /></button></div>
+      )}
+      {navState?.warnings?.length > 0 && tab === 'lv' && <div className="callout warn" style={{ marginBottom: 12 }}><b>Bitte beim Einlesen prüfen:</b> {navState.warnings.join(' · ')}</div>}
+      {tab === 'lv' && <LvTab p={p} reloadProject={refresh} lvParam={sp.get('lv')} onSupplier={() => setTab('lieferanten')} />}
+      {tab === 'lieferanten' && <RequestsPanel projectId={p.id} onChange={refresh} goPrices={() => setTab('lv')} />}
+      {tab === 'angebot' && <OfferBuilder project={p} stale={stale} reload={refresh} goPrices={() => setTab('lv')} setStatus={(status) => patch({ status })} />}
+      {tab === 'unterlagen' && <Files p={p} patch={patch} reload={reload} nav={nav} />}
     </div>
   );
 }
 
-function Overview({ p, patch, setTab }) {
-  const steps = [
-    ['LV / Plan erfasst', p.lvs.length > 0, 'lv'],
-    ['Lieferanten zugeordnet & angefragt', p.requests.some((r) => r.status !== 'vorbereitet'), 'anfragen'],
-    ['Preise vollständig', p.lvs.length > 0 && p.lvs.every((l) => !l.totals.missing), 'lv'],
-    ['Kalkuliert', ['kalkulation', 'pruefung', 'angebot_fertig', 'versendet', 'nachfassen', 'auftrag'].includes(p.status), 'lv'],
-    ['Angebot erstellt', p.offers.length > 0, 'angebot'],
-    ['Versendet', p.offers.some((o) => o.status === 'versendet'), 'angebot'],
-    ['Nachgefasst / Ergebnis', ['auftrag', 'verloren'].includes(p.status), 'angebot'],
-  ];
-  const F = ({ k, label, type }) => <Field label={label}><TextInput type={type} value={p[k] || ''} onCommit={(v) => patch({ [k]: v })} /></Field>;
-  return (
-    <div className="grid g2">
-      <div className="card">
-        <h2>Projektdaten <span className="muted small">(Änderungen werden automatisch gespeichert)</span></h2>
-        <div className="grid g2">
-          {F({ k: 'name', label: 'Projekt / Bauvorhaben' })}
-          <Field label="Kunde"><TextInput value={p.customer_name || ''} onCommit={(v) => patch({ customer_name: v })} /></Field>
-          {F({ k: 'contact_name', label: 'Ansprechpartner' })}
-          {F({ k: 'contact_email', label: 'E-Mail', type: 'email' })}
-          {F({ k: 'contact_phone', label: 'Telefon' })}
-          {F({ k: 'site', label: 'Baustelle' })}
-          {F({ k: 'due_date', label: 'Abgabetermin', type: 'date' })}
-          {F({ k: 'number', label: 'Projektnummer' })}
-        </div>
-        <Field label="Notizen" style={{ marginTop: 10 }}><TextInput multiline value={p.notes || ''} onCommit={(v) => patch({ notes: v })} /></Field>
-      </div>
-      <div className="card">
-        <h2>Ablauf</h2>
-        <div className="list">{steps.map(([l, done, t], i) => (
-          <div key={l} className="row between"><span>{done ? '🟢' : '⚪'} {i + 1}. {l}</span>{!done && <button className="btn sm" onClick={() => setTab(t)}>Öffnen →</button>}</div>
-        ))}</div>
-        {p.due_date && <div className="callout" style={{ marginTop: 10 }}>Abgabe: <b>{fmtDate(p.due_date)}</b></div>}
-      </div>
-    </div>
-  );
-}
-
-function LvTab({ p, reloadProject, upload, lvParam }) {
+function LvTab({ p, reloadProject, lvParam, onSupplier }) {
   const [lvId, setLvId] = useState(Number(lvParam) || p.lvs.at(-1)?.id || null);
-  const [showUpload, setShowUpload] = useState(upload || !p.lvs.length);
-  useEffect(() => { if (!lvId && p.lvs.length) setLvId(p.lvs.at(-1).id); }, [p.lvs, lvId]);
+  const [showUpload, setShowUpload] = useState(!p.lvs.length);
+  useEffect(() => { if (!p.lvs.some((l) => l.id === lvId)) { setLvId(p.lvs.at(-1)?.id || null); if (!p.lvs.length) setShowUpload(true); } }, [p.lvs, lvId]);
   const [run] = useAction();
+  const opened = async (r) => { await reloadProject(); setLvId(r.lvId); setShowUpload(false); };
   return (
     <div className="stack">
-      <div className="row">
-        {p.lvs.map((l) => <button key={l.id} className={`btn ${l.id === lvId && !showUpload ? 'primary' : ''}`} onClick={() => { setLvId(l.id); setShowUpload(false); }}>{l.name} <span className="small">({l.totals.count})</span></button>)}
-        <button className="btn" onClick={() => setShowUpload(!showUpload)}>＋ LV hochladen</button>
-        <button className="btn ghost" onClick={async () => { const r = await run(() => api.post(`/projects/${p.id}/lvs`, { name: 'Manuelles LV' })); if (r) { await reloadProject(); setLvId(r.lvId); setShowUpload(false); } }}>＋ Leeres LV</button>
-      </div>
-      {showUpload && <LvUpload projectId={p.id} onDone={async (r) => { await reloadProject(); setLvId(r.lvId); setShowUpload(false); }} />}
-      {!showUpload && lvId && <LvWorkspace key={lvId} lvId={lvId} onChange={reloadProject} onDeleted={async () => { setLvId(null); await reloadProject(); }} />}
+      {p.lvs.length > 1 && !showUpload && <div className="row">{p.lvs.map((l) => <button key={l.id} className={`pill ${l.id === lvId ? 'on' : ''}`} onClick={() => setLvId(l.id)}>{l.name} ({l.totals.count})</button>)}</div>}
+      {showUpload ? <>
+        {p.lvs.length > 0 && <button className="btn sm ghost" onClick={() => setShowUpload(false)}><Icon name="x" size={16} /> Abbrechen</button>}
+        <LvUpload projectId={p.id} onDone={opened} onEmpty={async () => { const r = await run(() => api.post(`/projects/${p.id}/lvs`, { name: 'LV' })); if (r) opened(r); }} />
+      </> : lvId && <LvWorkspace key={lvId} lvId={lvId} onChange={reloadProject} onDeleted={reloadProject} onUploadMore={() => setShowUpload(true)} onSupplier={onSupplier} />}
     </div>
   );
 }
 
-function PlansTab({ p, reload, autoUpload, nav }) {
-  const [run, busy] = useAction();
-  const up = async (files) => {
-    const r = await run(() => api.upload(`/projects/${p.id}/plans`, files[0]), 'Plan gespeichert');
-    if (r) nav(`/plan/${r.id}`);
-  };
-  return (
-    <div className="grid g2">
-      <div className="card">
-        <h2>Plan hochladen & analysieren</h2>
-        <Dropzone camera onFiles={up} accept=".pdf,.png,.jpg,.jpeg,.webp" label={busy ? 'Lade hoch …' : autoUpload ? '👉 Bauplan hier ablegen' : 'Bauplan, Grundriss, Detail-, Terrassen- oder Bewehrungsplan'} hint="PDF, PNG, JPG – Maße werden per KI gelesen oder mit dem Messwerkzeug ermittelt" />
-      </div>
-      <div className="card">
-        <h2>Pläne im Projekt</h2>
-        {p.plans.length ? <div className="list">{p.plans.map((pl) => <div key={pl.id} className="row between"><Link to={`/plan/${pl.id}`}>📐 {pl.name}</Link><Badge color={pl.status === 'analysiert' ? 'green' : 'gray'}>{pl.status}</Badge></div>)}</div> : <Empty>Noch keine Pläne.</Empty>}
-        <hr /><Link to={`/rechner?project=${p.id}`}>🧮 Material-Rechner für dieses Projekt öffnen →</Link>
-      </div>
-    </div>
-  );
-}
-
-function Akte({ p, reload }) {
+function Files({ p, patch, reload, nav }) {
   const [cat, setCat] = useState('anhang');
   const [run, busy] = useAction();
+  const ask = useAsk();
+  const team = useLoad('/users');
+  const { showHochbau } = useApp();
   const groups = Object.keys(DOC_CATEGORIES).map((k) => [k, p.documents.filter((d) => d.category === k)]).filter(([, l]) => l.length);
+  const F = ({ k, label, type }) => <Field label={label}><TextInput type={type} value={p[k] || ''} onCommit={(v) => patch({ [k]: v })} /></Field>;
+  const add = async (files) => {
+    if (cat === 'plan') { const r = await run(() => api.upload(`/projects/${p.id}/plans`, files[0]), 'Plan gespeichert'); if (r) nav(`/plan/${r.id}`); return; }
+    await run(() => api.upload(`/projects/${p.id}/documents`, files, { category: cat }, 'files'), `${files.length} ${files.length === 1 ? 'Datei' : 'Dateien'} abgelegt`);
+    reload();
+  };
+  const coverDocs = p.documents.filter((d) => d.category === 'deckblatt' || /pdf|image/.test(d.mime));
   return (
     <div className="grid g2">
-      <div className="card">
-        <h2>Dokumente hinzufügen</h2>
-        <div className="row" style={{ marginBottom: 10 }}>
-          <select value={cat} onChange={(e) => setCat(e.target.value)} style={{ maxWidth: 260 }}>{Object.entries(DOC_CATEGORIES).filter(([k]) => !['lv_original', 'angebot'].includes(k)).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        </div>
-        <Dropzone camera multiple onFiles={async (files) => { await run(() => api.upload(`/projects/${p.id}/documents`, files, { category: cat }, 'files'), `${files.length} Datei(en) abgelegt`); reload(); }} label={busy ? 'Lade hoch …' : 'Dateien hierher ziehen'} hint="Datenblätter, Korrespondenz, Deckblatt, Fotos – alles in der Akte" />
-        <div className="callout" style={{ marginTop: 12 }}>
-          <b>Deckblatt fürs Angebot:</b> Datei mit Kategorie „Deckblatt“ hochladen und hier als Projekt-Deckblatt festlegen – kein Ausdrucken & Einscannen mehr.
-          <div style={{ marginTop: 8 }}>
-            <select value={p.cover_document_id || ''} onChange={async (e) => { await run(() => api.patch(`/projects/${p.id}`, { cover_document_id: e.target.value ? Number(e.target.value) : null }), 'Deckblatt festgelegt'); reload(); }}>
-              <option value="">– Standard aus Einstellungen –</option>
-              {p.documents.filter((d) => d.category === 'deckblatt' || /pdf|image/.test(d.mime)).map((d) => <option key={d.id} value={d.id}>{d.filename}</option>)}
-            </select>
+      <div className="stack">
+        <div className="card">
+          <h2>Projektdaten</h2>
+          <div className="grid g2">
+            {F({ k: 'name', label: 'Bauvorhaben' })}
+            <Field label="Kunde"><TextInput value={p.customer_name || ''} onCommit={(v) => patch({ customer_name: v })} /></Field>
+            {F({ k: 'contact_name', label: 'Ansprechpartner' })}
+            {F({ k: 'contact_phone', label: 'Telefon', type: 'tel' })}
+            {F({ k: 'contact_email', label: 'E-Mail', type: 'email' })}
+            {F({ k: 'site', label: 'Baustelle' })}
+            {F({ k: 'due_date', label: 'Abgabetermin', type: 'date' })}
+            {F({ k: 'number', label: 'Projektnummer' })}
+            <Field label="Zuständig"><select value={p.owner_id || ''} onChange={(e) => patch({ owner_id: e.target.value ? Number(e.target.value) : null })}><option value="">niemand</option>{(team.data || []).filter((u) => u.active || u.id === p.owner_id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
+            <Field label="Status (setzt Emca automatisch)"><select value={p.status} onChange={(e) => patch({ status: e.target.value })}>{PROJECT_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></Field>
           </div>
+          {showHochbau && <div style={{ marginTop: 12 }}><Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={p.mode} onChange={(m) => patch({ mode: m })} /></div>}
         </div>
+        <Notes p={p} reload={reload} />
       </div>
-      <div className="card">
-        <h2>Digitale Projektakte</h2>
-        {groups.length ? groups.map(([k, list]) => (
-          <div key={k} style={{ marginBottom: 12 }}>
-            <h3>{DOC_CATEGORIES[k]} <span className="muted small">({list.length})</span></h3>
-            <div className="list">{list.map((d) => (
-              <div key={d.id} className="row between">
-                <div><a href={docUrl(d.id)} target="_blank" rel="noreferrer">{d.filename}</a>{d.version > 1 && <Badge color="blue">v{d.version}</Badge>}<div className="muted small">{fmtDateTime(d.created_at)} · {Math.ceil(d.size / 1024)} KB{d.note ? ` · ${d.note}` : ''}</div></div>
-                <div className="row">
-                  <a className="btn sm" href={docUrl(d.id, false)}>⬇</a>
-                  {!['lv_original', 'angebot', 'lieferantenangebot'].includes(d.category) && <button className="btn sm danger" onClick={async () => { if (confirm(`„${d.filename}“ aus der Akte entfernen?`)) { await run(() => api.del(`/documents/${d.id}`)); reload(); } }}>✕</button>}
+      <div className="stack">
+        <div className="card stack">
+          <h2>Dateien</h2>
+          <div className="row"><span className="muted small">Ablegen als</span><select value={cat} onChange={(e) => setCat(e.target.value)} style={{ width: 'auto', flex: 1, maxWidth: 260 }}>{Object.entries(DOC_CATEGORIES).filter(([k]) => !['lv_original', 'angebot', 'anfrage', 'kalkulation'].includes(k)).map(([k, v]) => <option key={k} value={k}>{k === 'plan' ? 'Plan (zum Ausmessen)' : v}</option>)}</select></div>
+          <Dropzone camera multiple={cat !== 'plan'} onFiles={add} accept={cat === 'plan' ? '.pdf,.png,.jpg,.jpeg,.webp' : undefined} label={busy ? 'Wird gespeichert …' : 'Dateien hier ablegen oder antippen'} hint="Datenblätter, Fotos, Schriftverkehr, Pläne" />
+          {p.plans.length > 0 && <div><h3>Pläne ausmessen</h3><div className="list">{p.plans.map((pl) => <div key={pl.id} className="row between"><Link to={`/plan/${pl.id}`}>{pl.name}</Link><Badge color={pl.status === 'analysiert' ? 'green' : 'gray'}>{pl.status}</Badge></div>)}</div></div>}
+          {groups.length ? groups.map(([k, list]) => (
+            <div key={k}>
+              <h3>{DOC_CATEGORIES[k]}</h3>
+              <div className="list">{list.map((d) => (
+                <div key={d.id} className="row" style={{ flexWrap: 'nowrap' }}>
+                  <div className="grow"><a href={docUrl(d.id)} target="_blank" rel="noreferrer" style={{ overflowWrap: 'anywhere' }}>{d.filename}</a> {d.version > 1 && <Badge color="blue">Version {d.version}</Badge>}<div className="muted small">{fmtDateTime(d.created_at)} · {Math.ceil(d.size / 1024)} KB</div></div>
+                  <a className="btn sm ghost" href={docUrl(d.id, false)} aria-label={`${d.filename} herunterladen`}><Icon name="download" size={16} /></a>
+                  {!['lv_original', 'angebot', 'lieferantenangebot'].includes(d.category) && <button className="btn sm ghost" aria-label={`${d.filename} löschen`} onClick={async () => { if (await ask({ title: 'Datei löschen?', text: d.filename, ok: 'Löschen', danger: true })) { await run(() => api.del(`/documents/${d.id}`)); reload(); } }}><Icon name="trash" size={16} /></button>}
                 </div>
-              </div>
-            ))}</div>
-          </div>
-        )) : <Empty>Akte ist leer.</Empty>}
-        <div className="muted small">Originale, Angebote und Lieferantenangebote sind schreibgeschützt archiviert.</div>
+              ))}</div>
+            </div>
+          )) : !p.plans.length && <Empty>Noch keine Dateien.</Empty>}
+          {coverDocs.length > 0 && <Field label="Eigenes Deckblatt für dieses Angebot"><select value={p.cover_document_id || ''} onChange={(e) => patch({ cover_document_id: e.target.value ? Number(e.target.value) : null })}><option value="">Standard</option>{coverDocs.map((d) => <option key={d.id} value={d.id}>{d.filename}</option>)}</select></Field>}
+        </div>
+        <Audit p={p} />
       </div>
+    </div>
+  );
+}
+
+function Notes({ p, reload }) {
+  const [text, setText] = useState('');
+  const [kind, setKind] = useState('notiz');
+  const [run, busy] = useAction();
+  const ask = useAsk();
+  return (
+    <div className="card stack">
+      <h2>Notizen</h2>
+      <textarea rows={2} style={{ minHeight: 64 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="Was wurde besprochen?" />
+      {text.trim() && <div className="row between"><Seg options={[{ value: 'notiz', label: 'Notiz' }, { value: 'telefon', label: 'Telefonat' }, { value: 'mail', label: 'Mail' }]} value={kind} onChange={setKind} /><button className="btn primary" disabled={busy} onClick={async () => { if (await run(() => api.post(`/projects/${p.id}/notes`, { text, kind }), 'Notiz gespeichert')) { setText(''); reload(); } }}>Speichern</button></div>}
+      {p.info && <div className="notetext">{p.info}</div>}
+      {p.notes.length ? <div className="list">{p.notes.map((n) => (
+        <div key={n.id}><div className="row between"><span className="muted small">{fmtDateTime(n.created_at)}{n.user_name ? ` · ${n.user_name}` : ''} {n.kind !== 'notiz' && <Badge color="blue">{n.kind === 'telefon' ? 'Telefonat' : 'Mail'}</Badge>}</span><button className="btn ghost sm" aria-label="Notiz löschen" onClick={async () => { if (await ask({ title: 'Notiz löschen?', ok: 'Löschen', danger: true })) { await run(() => api.del(`/notes/${n.id}`)); reload(); } }}><Icon name="trash" size={15} /></button></div><div className="notetext">{n.text}</div></div>
+      ))}</div> : null}
     </div>
   );
 }
 
 const FIELD = { ek: 'EK', qty: 'Menge', unit: 'Einheit', markup_pct: 'Aufschlag %', markup_source: 'Aufschlagsquelle', supplier_id: 'Lieferant', discount_pct: 'Rabatt %', freight: 'Fracht', short_text: 'Kurztext', long_text: 'Langtext', group_name: 'Warengruppe', product_id: 'Produkt', pos_type: 'Art', vk_override: 'VK fix' };
 
-function History({ p, reload }) {
-  const audit = useLoad(`/projects/${p.id}/audit`, [p.updated_at]);
-  const [text, setText] = useState('');
-  const [kind, setKind] = useState('notiz');
-  const [run] = useAction();
+function Audit({ p }) {
+  const [open, setOpen] = useState(false);
+  const audit = useLoad(open ? `/projects/${p.id}/audit` : null, [p.updated_at, open]);
   const describe = (a) => {
     const d = a.details || {};
     if (a.action === 'status') return `Status: ${statusLabel(d.from)} → ${statusLabel(d.to)}${d.auto ? ' (automatisch)' : ''}`;
@@ -212,25 +195,11 @@ function History({ p, reload }) {
     return `${a.action}${d.filename ? `: ${d.filename}` : ''}${d.oz ? ` (Pos. ${d.oz})` : ''}${d.number ? ` ${d.number}` : ''}`;
   };
   return (
-    <div className="grid g2">
-      <div className="card">
-        <h2>Notizen & Korrespondenz</h2>
-        <div className="stack">
-          <div className="row"><Seg options={[{ value: 'notiz', label: 'Notiz' }, { value: 'telefon', label: '📞 Telefonat' }, { value: 'mail', label: '✉ Mail' }]} value={kind} onChange={setKind} /></div>
-          <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="Notiz, Gesprächsinhalt, Absprache …" />
-          <button className="btn primary" disabled={!text.trim()} onClick={async () => { await run(() => api.post(`/projects/${p.id}/notes`, { text, kind })); setText(''); reload(); }}>Speichern</button>
-        </div>
-        <hr />
-        <div className="list">{p.notes.map((n) => (
-          <div key={n.id}><div className="row between"><Badge color={n.kind === 'telefon' ? 'blue' : n.kind === 'mail' ? 'green' : 'gray'}>{n.kind}</Badge><span className="muted small">{fmtDateTime(n.created_at)} · {n.user_name || ''} <button className="btn ghost sm" onClick={async () => { await run(() => api.del(`/notes/${n.id}`)); reload(); }}>✕</button></span></div><div style={{ whiteSpace: 'pre-wrap', marginTop: 4 }}>{n.text}</div></div>
-        ))}</div>
-      </div>
-      <div className="card">
-        <h2>Verlauf (Audit-Log)</h2>
-        <div className="list" style={{ maxHeight: 600, overflow: 'auto' }}>{(audit.data || []).map((a) => (
-          <div key={a.id}><div className="muted small">{fmtDateTime(a.ts)} · {a.user_name || 'System'}</div><div>{describe(a)}</div></div>
-        ))}</div>
-      </div>
-    </div>
+    <details className="card" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Verlauf: Wer hat wann was geändert?</summary>
+      <div className="list" style={{ maxHeight: 420, overflow: 'auto', marginTop: 10 }}>{(audit.data || []).map((a) => (
+        <div key={a.id}><div className="muted small">{fmtDateTime(a.ts)} · {a.user_name || 'System'}</div><div>{describe(a)}</div></div>
+      ))}</div>
+    </details>
   );
 }

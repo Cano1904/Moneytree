@@ -112,7 +112,8 @@ r.patch('/positions/:id', (req, res) => {
   if (Object.keys(changes).length) audit({ userId: uid(req), projectId: p.project_id, entity: 'position', entityId: p.id, action: 'geändert', details: { oz: p.oz, ...changes } });
   if (['qty', 'unit', 'short_text', 'long_text', 'group_name', 'pos_type'].some((k) => k in changes)) runChecks(p.lv_id);
   if ('ek' in changes && b.ek !== null) {
-    insert('prices', { product_id: b.product_id ?? p.product_id, supplier_id: b.supplier_id ?? p.supplier_id, project_id: p.project_id, position_id: p.id, text: p.short_text, group_name: p.group_name, price: b.ek, unit: p.unit, qty: p.qty, source: 'manuell' });
+    // Übernommene Altpreise nicht als neuen Preis in die Historie schreiben – sonst sähe ein alter Preis aktuell aus
+    if (b.price_source !== 'historie') insert('prices', { product_id: b.product_id ?? p.product_id, supplier_id: b.supplier_id ?? p.supplier_id, project_id: p.project_id, position_id: p.id, text: p.short_text, group_name: p.group_name, price: b.ek, unit: p.unit, qty: p.qty, source: 'manuell' });
     checkPricesComplete(p.project_id, uid(req));
   }
   touchProject(p.project_id);
@@ -183,16 +184,18 @@ r.post('/lvs/:id/quick', (req, res) => {
   const items = (req.body.items || []).filter((i) => i && i.id);
   if (!items.length) throw bad('Keine Werte');
   const today = new Date().toISOString().slice(0, 10);
+  for (const i of items) for (const k of ['ek', 'markup_pct']) if (k in i && i[k] !== null && !Number.isFinite(i[k])) throw bad(`Ungültige Zahl: ${i[k]}`);
   const changed = tx(() => items.map((i) => {
     const p = get('SELECT * FROM lv_positions WHERE id = ? AND lv_id = ?', i.id, lv.id);
     if (!p) return null;
     const set = {};
-    if ('ek' in i && i.ek !== p.ek) Object.assign(set, { ek: i.ek, price_source: i.ek === null ? null : 'manuell', price_date: today });
+    if ('ek' in i && i.ek !== p.ek) Object.assign(set, { ek: i.ek, price_source: i.ek === null ? null : i.from_history ? 'historie' : 'manuell', price_date: i.from_history || today });
+    if (i.from_history && i.supplier_id && !p.supplier_id) set.supplier_id = i.supplier_id;
     if ('markup_pct' in i && i.markup_pct !== p.markup_pct) Object.assign(set, { markup_pct: i.markup_pct, markup_source: 'manuell' });
     if ('offer_note' in i && (i.offer_note || null) !== (p.offer_note || null)) set.offer_note = i.offer_note || null;
     if (!Object.keys(set).length) return null;
     update('lv_positions', p.id, set);
-    if (set.ek !== undefined && set.ek !== null) insert('prices', { product_id: p.product_id, supplier_id: p.supplier_id, project_id: lv.project_id, position_id: p.id, text: p.short_text, group_name: p.group_name, price: set.ek, unit: p.unit, qty: p.qty, source: 'manuell' });
+    if (set.ek !== undefined && set.ek !== null && !i.from_history) insert('prices', { product_id: p.product_id, supplier_id: p.supplier_id, project_id: lv.project_id, position_id: p.id, text: p.short_text, group_name: p.group_name, price: set.ek, unit: p.unit, qty: p.qty, source: 'manuell' });
     return { id: p.id, oz: p.oz, ...Object.fromEntries(Object.keys(set).filter((k) => !['price_source', 'price_date', 'markup_source'].includes(k)).map((k) => [k, { from: p[k], to: set[k] }])) };
   }).filter(Boolean));
   if (changed.length) audit({ userId: uid(req), projectId: lv.project_id, entity: 'lv', entityId: lv.id, action: 'Schnellerfassung', details: { count: changed.length, oz: changed.map((c) => c.oz).slice(0, 50) } });
@@ -200,6 +203,21 @@ r.post('/lvs/:id/quick', (req, res) => {
   touchProject(lv.project_id);
   res.json({ changed: changed.map((c) => c.id) });
 });
+
+/** Bekannte Preise: letzter EK derselben Leistung (gleiches Produkt oder fast gleicher Text, gleiche Einheit). Nur Vorschlag. */
+r.get('/lvs/:id/price-hints', (req, res) => {
+  const open = all("SELECT * FROM lv_positions WHERE lv_id = ? AND pos_type != 'T' AND ek IS NULL ORDER BY sort, id", req.params.id);
+  if (!open.length) return res.json([]);
+  const prices = all(`SELECT pr.product_id, pr.supplier_id, pr.text, pr.price, pr.unit, pr.date, s.name supplier_name, pj.name project_name FROM prices pr
+    LEFT JOIN suppliers s ON s.id = pr.supplier_id LEFT JOIN projects pj ON pj.id = pr.project_id WHERE pr.price IS NOT NULL AND pr.unit IS NOT NULL ORDER BY pr.date DESC, pr.id DESC LIMIT 4000`);
+  res.json(open.map((p) => {
+    const hit = prices.find((h) => h.unit === p.unit && ((p.product_id && h.product_id === p.product_id) || slug(h.text || '') === slug(p.short_text)))
+      || prices.find((h) => h.unit === p.unit && sameSizes(h.text || '', p.short_text) && textSimilarity(h.text || '', p.short_text) >= 0.75);
+    return hit && { position_id: p.id, oz: p.oz, short_text: p.short_text, unit: p.unit, price: hit.price, date: hit.date, text: hit.text, supplier_id: hit.supplier_id, supplier_name: hit.supplier_name, project_name: hit.project_name };
+  }).filter(Boolean));
+});
+// Maße/Klassen müssen übereinstimmen: „DN 100“ ist kein Preis für „DN 160“
+const sameSizes = (a, b) => { const n = (t) => (t.match(/\d+(?:[.,]\d+)?/g) || []).sort().join('|'); return n(a) === n(b); };
 
 r.post('/lvs/:id/check', (req, res) => {
   must(get('SELECT id FROM lvs WHERE id = ?', req.params.id), 'LV');

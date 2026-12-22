@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { NavLink, Route, Routes, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, onAuthRequired, onSaveState } from './api.js';
 import { Seg, useLoad, useIsMobile } from './components/ui.jsx';
 import Icon from './components/Icon.jsx';
+import NewLv from './components/NewLv.jsx';
 import More from './pages/More.jsx';
 import Auth from './pages/Auth.jsx';
 import { MODES } from '../../shared/groups.js';
@@ -31,7 +32,7 @@ function SaveIndicator() {
   useEffect(() => onSaveState(setS), []);
   if (s.status === 'idle') return null;
   const txt = { saving: 'speichert …', saved: `gespeichert ${s.at ? s.at.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : ''}`, error: 'nicht gespeichert' }[s.status];
-  return <div className={`savestate ${s.status}`}>{s.status === 'saved' && <Icon name="check" size={14} />}{txt}</div>;
+  return <div className={`savestate ${s.status}`}>{s.status === 'saved' && <Icon name="check" size={16} />}<span>{txt}</span></div>;
 }
 
 /** Anmelde-Schranke: ohne Konto/Sitzung erscheint zuerst Login bzw. Registrierung. */
@@ -45,42 +46,50 @@ export default function App() {
   return <Shell user={auth.user} onLogout={async () => { await api.post('/auth/logout').catch(() => {}); setAuth({ ...auth, user: null }); }} />;
 }
 
+// Navigation: wenige Hauptpunkte, Verwandtes als Reiter darunter
+export const NAV = [
+  { to: '/', icon: 'home', label: 'Übersicht' },
+  { to: '/kunden', icon: 'users', label: 'Kunden' },
+  { to: '/projekte', icon: 'folder', label: 'LVs', count: 'fu', sub: [['/projekte', 'Alle LVs'], ['/wiedervorlagen', 'Nachfassen', 'fu']] },
+  { to: '/anfragen', icon: 'truck', label: 'Lieferanten', count: 'req', sub: [['/anfragen', 'Offene Anfragen', 'req'], ['/lieferanten', 'Lieferantenliste'], ['/preise', 'Einkaufspreise']] },
+  { to: '/rechner', icon: 'calc', label: 'Material & Pläne', sub: [['/rechner', 'Material-Rechner'], ['/plan', 'Plan ausmessen'], ['/wissen', 'Produkte & Wissen']] },
+  { to: '/einstellungen', icon: 'settings', label: 'Einstellungen' },
+];
+const inSection = (n, path) => (n.to === '/' ? path === '/' : [n.to, ...(n.sub || []).map((s) => s[0])].some((p) => path === p || path.startsWith(`${p}/`)));
+
+function SubNav({ counts }) {
+  const { pathname } = useLocation();
+  const n = NAV.find((x) => x.sub?.some(([p]) => p === pathname));
+  if (!n) return null;
+  return <div className="subnav">{n.sub.map(([to, label, c]) => <NavLink key={to} to={to} end>{label}{c && counts[c] ? <b className="cnt">{counts[c]}</b> : null}</NavLink>)}</div>;
+}
+
 function Shell({ user, onLogout }) {
   const [mode, setModeState] = useState(ls.get('mode', 'galabau'));
   const [theme, setTheme] = useState(ls.get('theme', 'light'));
   const [q, setQ] = useState('');
-  const [menu, setMenu] = useState(false);
+  const [newLv, setNewLv] = useState(null);
   const nav = useNavigate();
+  const { pathname } = useLocation();
   const dash = useLoad('/dashboard');
   const settings = useLoad('/settings');
   const isMobile = useIsMobile();
   const showHochbau = Boolean(settings.data?.show_hochbau);
   useEffect(() => { document.documentElement.dataset.theme = theme; ls.set('theme', theme); }, [theme]);
   useEffect(() => { if (settings.data && !showHochbau && mode !== 'galabau') { setModeState('galabau'); ls.set('mode', 'galabau'); } }, [settings.data, showHochbau, mode]);
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
   const setMode = (m) => { setModeState(m); ls.set('mode', m); };
-  const counts = dash.data ? { req: dash.data.openRequests.filter((r) => ['angefragt', 'ausstehend', 'rueckfrage'].includes(r.status)).length, fu: dash.data.followups.today.length + dash.data.followups.overdue.length } : {};
-  const ctx = { mode, setMode, user, isAdmin: user.role === 'admin', showHochbau, reloadSettings: settings.reload, refreshCounts: dash.reload, theme, setTheme, isMobile, counts, onLogout };
-  const link = (to, icon, label, cnt) => <NavLink to={to} end={to === '/'}><Icon name={icon} /><span>{label}</span>{cnt ? <b className="cnt">{cnt}</b> : null}</NavLink>;
+  const counts = dash.data ? { req: dash.data.openRequests.filter((r) => r.waiting).length, fu: dash.data.followups.today.length + dash.data.followups.overdue.length } : {};
+  /** „Neues LV“ von überall öffnen, optional direkt für einen Kunden oder mit abgelegter Datei. */
+  const openNewLv = useCallback((opts = {}) => setNewLv(opts), []);
+  const ctx = { mode, setMode, user, isAdmin: user.role === 'admin', showHochbau, reloadSettings: settings.reload, refreshCounts: dash.reload, theme, setTheme, isMobile, counts, onLogout, openNewLv };
   return (
     <AppCtx.Provider value={ctx}>
       <div className="app">
-        <nav className="side">
-          <div className="brand brand-light"><img className="brand-mark" src="/icon.svg" alt="" /><b>Emca</b></div>
-          <button className="btn primary side-cta" onClick={() => nav('/kunden?neu=1')}><Icon name="plus" /><span>Neues LV</span></button>
-          <div className="sec">Arbeit</div>
-          {link('/', 'home', 'Übersicht')}
-          {link('/kunden', 'users', 'Kunden')}
-          {link('/projekte', 'folder', 'Projekte & LVs')}
-          {link('/anfragen', 'mail', 'Lieferantenanfragen', counts.req)}
-          {link('/wiedervorlagen', 'clock', 'Nachfassen', counts.fu)}
-          <div className="sec">Werkzeuge</div>
-          {link('/plan', 'ruler', 'Plan analysieren')}
-          {link('/rechner', 'calc', 'Material-Rechner')}
-          <div className="sec">Stammdaten</div>
-          {link('/lieferanten', 'truck', 'Lieferanten')}
-          {link('/wissen', 'book', 'Produkte & Wissen')}
-          {link('/preise', 'chart', 'Preishistorie')}
-          {link('/einstellungen', 'settings', 'Einstellungen')}
+        <nav className="side" aria-label="Hauptmenü">
+          <Link to="/" className="brand brand-light"><img className="brand-mark" src="/icon.svg" alt="" /><b>Emca</b></Link>
+          <button className="btn primary side-cta" onClick={() => openNewLv()} title="Neues LV"><Icon name="plus" /><span>Neues LV</span></button>
+          {NAV.map((n) => <Link key={n.to} to={n.to} title={n.label} className={inSection(n, pathname) ? 'active' : ''}><Icon name={n.icon} /><span>{n.label}</span>{counts[n.count] ? <b className="cnt">{counts[n.count]}</b> : null}</Link>)}
           <div className="side-user">
             <span className="avatar">{initials(user.name)}</span>
             <span className="grow"><b>{user.name}</b><small>{user.role_label}</small></span>
@@ -91,29 +100,20 @@ function Shell({ user, onLogout }) {
           <header className="top">
             <form className="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/suche?q=${encodeURIComponent(q.trim())}`); }}>
               <Icon name="search" className="search-ico" />
-              <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isMobile ? 'Suchen …' : 'Suchen: Kunde, Projekt, Produkt – z. B. „alle LVs von Kunde Müller“'} />
+              <input type="search" enterKeyHint="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Suchen" placeholder={isMobile ? 'Suchen …' : 'Kunde, Bauvorhaben oder Produkt suchen'} />
             </form>
+            <span className="grow" />
             <SaveIndicator />
             {showHochbau && !isMobile && <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.short }))} value={mode} onChange={setMode} />}
-            {!isMobile && <button className="iconbtn" title="Hell/Dunkel" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>}
-            <div className="usermenu">
-              <button className="avatar-btn" onClick={() => setMenu(!menu)} title={user.name}><span className="avatar">{initials(user.name)}</span>{!isMobile && <span className="um-name">{user.name.split(' ')[0]}</span>}</button>
-              {menu && (
-                <div className="um-pop" onMouseLeave={() => setMenu(false)}>
-                  <div className="um-head"><b>{user.name}</b><small>{user.email} · {user.role_label}</small></div>
-                  <button onClick={() => { setMenu(false); nav('/einstellungen'); }}><Icon name="settings" /> Einstellungen</button>
-                  <button onClick={() => { setMenu(false); setTheme(theme === 'dark' ? 'light' : 'dark'); }}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /> {theme === 'dark' ? 'Helles Design' : 'Dunkles Design'}</button>
-                  <button onClick={onLogout}><Icon name="logout" /> Abmelden</button>
-                </div>
-              )}
-            </div>
+            <button className="iconbtn" title={theme === 'dark' ? 'Helles Design' : 'Dunkles Design'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
           </header>
+          <SubNav counts={counts} />
           <Routes>
             <Route path="/" element={<Dashboard />} />
             <Route path="/kunden" element={<Customers />} />
             <Route path="/kunden/:id" element={<Customer />} />
             <Route path="/projekte" element={<Projects />} />
-            <Route path="/projekte/:id" element={<Project />} />
+            <Route path="/projekte/:id" element={<ProjectRoute />} />
             <Route path="/anfragen" element={<Requests />} />
             <Route path="/wiedervorlagen" element={<FollowUps />} />
             <Route path="/plan" element={<PlanPage />} />
@@ -125,19 +125,26 @@ function Shell({ user, onLogout }) {
             <Route path="/suche" element={<Search />} />
             <Route path="/einstellungen" element={<Settings />} />
             <Route path="/mehr" element={<More />} />
-            <Route path="*" element={<div className="page"><h1>Seite nicht gefunden</h1></div>} />
+            <Route path="*" element={<div className="page"><h1>Seite nicht gefunden</h1><Link to="/">Zur Übersicht</Link></div>} />
           </Routes>
         </div>
         {isMobile && (
-          <nav className="bottomnav">
+          <nav className="bottomnav" aria-label="Hauptmenü">
             <NavLink to="/" end><Icon name="home" size={22} />Start</NavLink>
             <NavLink to="/kunden"><Icon name="users" size={22} />Kunden</NavLink>
-            <NavLink to="/projekte"><Icon name="folder" size={22} />LVs</NavLink>
-            <NavLink to="/wiedervorlagen"><Icon name="clock" size={22} />Nachfassen{counts.fu ? <b className="cnt">{counts.fu}</b> : null}</NavLink>
-            <NavLink to="/mehr"><Icon name="menu" size={22} />Mehr</NavLink>
+            <button className="bn-plus" onClick={() => openNewLv()} aria-label="Neues LV"><span><Icon name="plus" size={24} /></span>Neues LV</button>
+            <NavLink to="/projekte"><Icon name="folder" size={22} />LVs{counts.fu ? <b className="cnt">{counts.fu}</b> : null}</NavLink>
+            <NavLink to="/mehr"><Icon name="menu" size={22} />Mehr{counts.req ? <b className="cnt">{counts.req}</b> : null}</NavLink>
           </nav>
         )}
+        {newLv && <NewLv customer={newLv.customer} file={newLv.file} onClose={() => setNewLv(null)} />}
       </div>
     </AppCtx.Provider>
   );
+}
+
+/** Eigener Zustand je Projekt – Wechsel zwischen Projekten startet immer sauber. */
+function ProjectRoute() {
+  const { id } = useParams();
+  return <Project key={id} />;
 }
