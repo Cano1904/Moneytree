@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { TEST } from './testversion.js';
 import { api, onAuthRequired, onSaveState } from './api.js';
 import { Seg, useLoad, useIsMobile } from './components/ui.jsx';
 import Icon from './components/Icon.jsx';
@@ -93,7 +94,7 @@ function Shell({ user, onLogout }) {
           <div className="side-user">
             <span className="avatar">{initials(user.name)}</span>
             <span className="grow"><b>{user.name}</b><small>{user.role_label}</small></span>
-            <button className="iconbtn" title="Abmelden" onClick={onLogout}><Icon name="logout" /></button>
+            {!TEST && <button className="iconbtn" title="Abmelden" onClick={onLogout}><Icon name="logout" /></button>}
           </div>
         </nav>
         <div className="main">

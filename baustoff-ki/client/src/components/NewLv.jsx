@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { Dropzone, Field, Modal, useAction, useLoad } from './ui.jsx';
 import Icon from './Icon.jsx';
 import { useApp } from '../App.jsx';
+import { TEST } from '../testversion.js';
 
 export const LV_ACCEPT = '.pdf,.xlsx,.xlsm,.csv,.docx,.x81,.x82,.x83,.x84,.x86,.d83,.p83,.d81,.xml,.png,.jpg,.jpeg,.txt';
 /** „Beispiel-LV_Aussenanlagen.pdf“ → „Beispiel-LV Aussenanlagen“ (Fotos haben keinen brauchbaren Namen) */
@@ -48,7 +49,8 @@ export default function NewLv({ customer, file: initialFile, onClose }) {
         {file ? (
           <div className="filechip"><Icon name="file" /><b className="grow">{file.name}</b><span className="muted small">{Math.ceil(file.size / 1024)} KB</span><button type="button" className="btn sm ghost" aria-label="Datei entfernen" onClick={() => setFile(null)}><Icon name="x" size={16} /></button></div>
         ) : (
-          <Dropzone camera onFiles={(fs) => pickFile(fs[0])} accept={LV_ACCEPT} label="LV hier ablegen oder antippen" hint="PDF, Excel, GAEB, Word oder Foto" />
+          <><Dropzone camera onFiles={(fs) => pickFile(fs[0])} accept={LV_ACCEPT} label="LV hier ablegen oder antippen" hint="PDF, Excel, GAEB, Word oder Foto" />
+            {TEST && <button type="button" className="btn" onClick={async () => pickFile(await globalThis.emcaTest.beispielLv())}><Icon name="file" /> Kein LV zur Hand? Beispiel-LV verwenden</button>}</>
         )}
         {customer ? (
           <div className="filechip"><Icon name="users" /><span className="grow"><span className="muted small">Kunde</span><br /><b>{customer.name}</b></span></div>

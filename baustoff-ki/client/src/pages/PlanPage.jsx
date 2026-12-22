@@ -167,7 +167,11 @@ function PlanViewer({ docId, mime, measurements, onAdd, onCalibrate }) {
     let cancel = false;
     setErr(null);
     if (!docId) return undefined;
-    if (!isPdf) { setImgSrc(docUrl(docId)); return undefined; }
+    if (!isPdf) {
+      let url;
+      fetch(docUrl(docId)).then((r) => { if (!r.ok) throw new Error(`Fehler ${r.status}`); return r.blob(); }).then((b) => { if (!cancel) { url = URL.createObjectURL(b); setImgSrc(url); } }).catch((e) => { if (!cancel) setErr(`Plan konnte nicht dargestellt werden: ${e.message}`); });
+      return () => { cancel = true; if (url) URL.revokeObjectURL(url); };
+    }
     (async () => {
       try {
         const doc = await pdfjs.getDocument(docUrl(docId)).promise;

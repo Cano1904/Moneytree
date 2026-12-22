@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Field, Seg } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { initials, useApp } from '../App.jsx';
+import { useAsk } from '../components/ui.jsx';
+import { TEST } from '../testversion.js';
 import { MODES } from '../../../shared/groups.js';
 
 const LINKS = [
@@ -28,7 +30,8 @@ export default function More() {
           <Link key={to} to={to} className="menuitem"><span className="ico"><Icon name={ico} /></span><span className="grow"><b>{t}</b><div className="muted small">{s}</div></span>{counts[c] ? <span className="badge yellow">{counts[c]}</span> : null}<Icon name="arrow" size={16} className="muted" /></Link>
         ))}
       </div>
-      {!isStandalone() && (
+      {TEST && <Testhinweis />}
+      {!TEST && !isStandalone() && (
         <div className="callout">
           <b>Emca als App aufs iPhone</b>
           <ol className="small" style={{ margin: '6px 0 0', paddingLeft: 18 }}>
@@ -39,10 +42,21 @@ export default function More() {
         </div>
       )}
       <div className="card stack">
-        <div className="row"><span className="avatar">{initials(user.name)}</span><div className="grow"><b>{user.name}</b><div className="muted small">{user.email} · {user.role_label}</div></div><button className="btn sm" onClick={onLogout}><Icon name="logout" size={16} /> Abmelden</button></div>
+        <div className="row"><span className="avatar">{initials(user.name)}</span><div className="grow"><b>{user.name}</b><div className="muted small">{user.email} · {user.role_label}</div></div>{!TEST && <button className="btn sm" onClick={onLogout}><Icon name="logout" size={16} /> Abmelden</button>}</div>
         {showHochbau && <Field label="Arbeitsmodus"><Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={mode} onChange={setMode} /></Field>}
         <Field label="Darstellung"><Seg options={[{ value: 'light', label: 'Hell' }, { value: 'dark', label: 'Dunkel' }]} value={theme} onChange={setTheme} /></Field>
       </div>
+    </div>
+  );
+}
+
+function Testhinweis() {
+  const ask = useAsk();
+  return (
+    <div className="callout">
+      <b>Testversion</b>
+      <div className="small" style={{ margin: '4px 0 10px' }}>Alles bleibt nur auf diesem Gerät. Anmeldung, Team und KI gibt es erst in der Online-Version.</div>
+      <button className="btn sm" onClick={async () => { if (await ask({ title: 'Testdaten zurücksetzen?', text: 'Alle Eingaben auf diesem Gerät werden gelöscht und die Beispiele neu angelegt.', ok: 'Zurücksetzen', danger: true })) globalThis.emcaTest.zuruecksetzen(); }}>Testdaten zurücksetzen</button>
     </div>
   );
 }

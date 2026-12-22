@@ -127,3 +127,9 @@ Sicherung: **Einstellungen → Datenbank-Backup**; Dokumente liegen unter `DATA_
 * Preise ins Original eintragen funktioniert bei text-basierten PDFs (an Platzhaltern wie `.......` bzw. am rechten Rand); abweichende Mengen werden auf der Zusammenstellungsseite ausgewiesen. Bei Scans wird das neu gesetzte Angebots-LV verwendet.
 * GAEB 90 wird nur eingeschränkt gelesen (Warnhinweis je Position); GAEB DA XML wird vollständig unterstützt.
 * Rollen steuern bisher nur Verwaltungsrechte (Einstellungen, Team, Backup); alle angemeldeten Mitarbeiter sehen alle Kunden und LVs.
+
+## Testversion ohne Server
+
+`npm run build:test` baut nach `dist-test/` eine Fassung, die komplett im Browser läuft (Ordner `testversion/`):
+gleiche Oberfläche und gleicher Servercode, Daten liegen nur im jeweiligen Browser. Ohne Login, Team und KI –
+nur zum Ausprobieren, nicht für den Betrieb.

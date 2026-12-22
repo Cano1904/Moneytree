@@ -68,7 +68,7 @@ async function xlsx() {
   for (const r of rows) ws.addRow(r);
   ws.columns.forEach((c, i) => { c.width = [8, 36, 50, 10, 8, 12, 14][i]; });
   ws.getRow(3).font = { bold: true };
-  await wb.xlsx.writeFile(path.join(OUT, 'Beispiel-LV_Rohbau.xlsx'));
+  fs.writeFileSync(path.join(OUT, 'Beispiel-LV_Rohbau.xlsx'), Buffer.from(await wb.xlsx.writeBuffer()));
 }
 
 function gaeb() {

@@ -1,4 +1,6 @@
 // API-Client mit Benutzerkennung, Fehlerbehandlung und Speicherstatus (Autosave-Anzeige)
+import { TEST } from './testversion.js';
+
 const listeners = new Set();
 let pending = 0;
 export const saveState = { status: 'idle', at: null };
@@ -53,6 +55,7 @@ export async function download(url, fallbackName = 'download') {
   const m = cd.match(/filename\*=UTF-8''([^;]+)/);
   const name = m ? decodeURIComponent(m[1]) : fallbackName;
   const blob = await res.blob();
+  if (TEST) { await globalThis.emcaTest.speichern(blob, name); return name; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
