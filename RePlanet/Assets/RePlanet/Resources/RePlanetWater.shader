@@ -11,7 +11,7 @@ Shader "RePlanet/Water"
         _FoamColor ("Schaum", Color) = (0.95, 0.98, 1.0, 1)
         _BumpMap ("Wellen-Normalen", 2D) = "bump" {}
         _NoiseTex ("Rauschen", 2D) = "gray" {}
-        _WaveParams ("Wellen (Maßstab 1, Maßstab 2, Tempo, Stärke)", Vector) = (0.045, 0.11, 1.0, 0.55)
+        _WaveParams ("Wellen (Maßstab 1, Maßstab 2, Tempo, Stärke)", Vector) = (0.09, 0.23, 1.0, 0.3)
         _Clarity ("Sichttiefe (m)", Float) = 3.5
         _AlphaRange ("Deckkraft (flach, tief)", Vector) = (0.35, 0.94, 0, 0)
         _FoamParams ("Schaum (Breite m, Stärke, Maßstab, –)", Vector) = (1.2, 0.9, 0.35, 0)
@@ -88,7 +88,7 @@ Shader "RePlanet/Water"
                 float2 n1 = SampleN(p * _WaveParams.x + float2(t * 0.021, t * 0.013));
                 float2 n2 = SampleN(p * _WaveParams.y + float2(-t * 0.017, t * 0.029));
                 float2 n3 = SampleN(p * _WaveParams.y * 3.1 + float2(t * 0.05, -t * 0.04));
-                float strength = _WaveParams.w * lerp(1.0, 0.25, saturate(dist / 180.0));
+                float strength = _WaveParams.w * lerp(1.0, 0.12, saturate(dist / 90.0));
                 float2 nxy = (n1 + n2 * 0.8 + n3 * 0.35) * strength;
                 float3 N = normalize(float3(nxy.x, 1.0, nxy.y));
 

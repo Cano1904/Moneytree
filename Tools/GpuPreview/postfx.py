@@ -25,7 +25,7 @@ def run(R, a):
         look[k] = [float(x) for x in v.split(",")] if "," in v else float(v)
     q = a.quality
     ps = passes(ctx, a.fxshader)
-    P_PRE, P_DOWN, P_UP, P_SMASK, P_SBLUR, P_COMP, P_AO = range(7)
+    P_PRE, P_DOWN, P_UP, P_SMASK, P_SBLUR, P_COMP, P_AO, P_AOB = range(8)
     r, u, f = R.axes
     tanY = math.tan(math.radians(sc["fov"]) / 2); tanX = tanY * W / H
     v = {"_WorldSpaceCameraPos": R.cam, "_ZBufferParams": R.base["_ZBufferParams"], "_ScreenParams": R.base["_ScreenParams"], "_ProjectionParams": R.base["_ProjectionParams"],
@@ -39,8 +39,8 @@ def run(R, a):
     # Luftperspektive
     fc = col(sc["fogColor"])[:3]
     v["_FogColor"] = fc + [look["FogMax"]]
-    v["_FogParams"] = [sc["fogDensity"], look["FogFalloff"], look["FogBase"], 1]
-    v["_FogParams2"] = [0.85, 3, look["FogLinear"], 1]
+    v["_FogParams"] = [sc["fogDensity"], look["FogFalloff"], look["FogBase"], 1 if sc.get("fog", True) else 0]
+    v["_FogParams2"] = [0.25 if a.scene.find("intro_") >= 0 else 0.85, 3, look["FogLinear"], 1]
     sd = np.array(look["SunDir"], float); v["_SunDirW"] = list(sd) + [0]
     v["_SunColor"] = col(look["SunColor"])[:3] + [look["FogSunScatter"]]
     # Farbkorrektur
@@ -55,7 +55,7 @@ def run(R, a):
     v["_EdgeParams"] = [look["Outline"] * (1 if q >= 2 else 0.8), max(1, H / 1080), look["OutlineFadeStart"], look["OutlineFadeEnd"]]
     v["_EdgeColor"] = col(look["OutlineColor"])
     ao = q >= 2 and look["AO"] > 0.01
-    v["_AOParams"] = [0.7, look["AO"], 10 if q >= 3 else 6, 60]
+    v["_AOParams"] = [1.3, look["AO"], 14 if q >= 3 else 8, 70]
     v["_AOParams2"] = [1 if ao else 0, 0, 0, 0]
     texs = dict(R.def_tex)
     for n, i in sc["globalTexs"].items(): texs[n] = R.tex(i)
@@ -81,7 +81,9 @@ def run(R, a):
     src = R.colr; src.filter = (moderngl.LINEAR, moderngl.LINEAR)
     aot = R.white
     if ao:
-        aot = get(W // 2, H // 2); blit(src, aot, P_AO)
+        aot = get(W // 2, H // 2); blit(src, aot, P_AO); tmp = get(W // 2, H // 2)
+        v["_AOParams2"] = [1, 0, 1 / aot.width, 0]; blit(aot, tmp, P_AOB)
+        v["_AOParams2"] = [1, 0, 0, 1 / aot.height]; blit(tmp, aot, P_AOB)
     # Bloom
     lv = 6 if q >= 3 else 5 if q == 2 else 4
     v["_Bloom"] = [look["BloomThreshold"], look["BloomThreshold"] * 0.5, look["Bloom"], 20]

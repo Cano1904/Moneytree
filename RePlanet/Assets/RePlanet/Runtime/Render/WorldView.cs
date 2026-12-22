@@ -54,6 +54,8 @@ namespace RePlanet
         public Backdrop Backdrop { get { return backdrop; } }
         Material terrainMat, waterMat;
         Texture2D terrainTex;
+        /// <summary>Gemalte Geländetextur des aktuellen Planeten (Welt −150…150 → UV 0…1).</summary>
+        public Texture2D TerrainTexture { get { return terrainTex; } }
         GameObject water;
         float refreshTimer;
         float[] lastClean = new float[3];
@@ -217,8 +219,9 @@ namespace RePlanet
         {
             var def = GameData.Planets[planet];
             var layout = WorldGen.Get(planet);
-            Color g1 = Mats.C(def.Ground), g2 = Mats.C(def.Ground2);
-            Color road = planet == "pyra" ? new Color(0.45f, 0.26f, 0.19f) : planet == "nivalis" ? new Color(0.55f, 0.6f, 0.68f) : new Color(0.28f, 0.28f, 0.3f);
+            // PYRA: heller Ockersand vor rostroten Felsen (die Kennfarbe der Oberfläche bleibt rot, siehe PlanetDef)
+            Color g1 = planet == "pyra" ? new Color(0.72f, 0.5f, 0.32f) : Mats.C(def.Ground), g2 = planet == "pyra" ? new Color(0.58f, 0.35f, 0.23f) : Mats.C(def.Ground2);
+            Color road = planet == "pyra" ? new Color(0.41f, 0.33f, 0.28f) : planet == "nivalis" ? new Color(0.55f, 0.6f, 0.68f) : new Color(0.28f, 0.28f, 0.3f);
             Color grime = planet == "pyra" ? new Color(0.33f, 0.2f, 0.14f) : planet == "nivalis" ? new Color(0.62f, 0.66f, 0.7f) : new Color(0.36f, 0.33f, 0.28f);
             Color grass = planet == "nivalis" ? new Color(0.45f, 0.7f, 0.6f) : planet == "pyra" ? new Color(0.62f, 0.48f, 0.25f) : new Color(0.35f, 0.6f, 0.28f);
             Color sand = new Color(0.86f, 0.8f, 0.62f), seabed = new Color(0.25f, 0.42f, 0.45f);
@@ -405,7 +408,7 @@ namespace RePlanet
             var go = new GameObject("Dune");
             go.transform.SetParent(Root, false);
             go.AddComponent<MeshFilter>().sharedMesh = b.Build("dune");
-            go.AddComponent<MeshRenderer>().sharedMaterial = Mats.Get(Mats.Opaque, new Color(0.8f, 0.45f, 0.3f));
+            go.AddComponent<MeshRenderer>().sharedMaterial = Mats.Get(Mats.Opaque, new Color(0.76f, 0.51f, 0.33f));
             duneSets[Mathf.Clamp(bx.DuneSet, 0, 1)].Add(go);
         }
 

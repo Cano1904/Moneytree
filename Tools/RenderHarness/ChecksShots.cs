@@ -109,6 +109,7 @@ public static partial class Checks
         Run(1.5f);
         AudioManager.FakeIntroTime = 0;
         app.BeginNewGame("Bildwelt", "slot1", false);
+        if (Environment.GetEnvironmentVariable("RP_FILM") == "1") return Film(app, outDir, filter);
         Run(0.5f, 1f / 30f, t => AudioManager.FakeIntroTime = t);
         Input.Held.Add(KeyCode.Space); Run(1.3f); Input.Held.Clear();
         Run(0.5f);
@@ -153,54 +154,77 @@ public static partial class Checks
                 var rob = ActorsView.I != null ? ActorsView.I.RobotOf(pid) : null;
                 if (rob != null) Info($"Schlafhaltung {rob.SleepAmount:0.00}, Fahrt {ActorsView.I.SleepBlendOf(pid):0.00}, Strecken {rob.Stretching}, MIKO-Figur bei {rob.transform.position}");
             }
-            // ein Bild mit Aufzeichnung der Instanz-Draws
-            Graphics.Calls.Clear(); Graphics.Record = true;
-            Frame(1f / 30f);
-            Graphics.Record = false;
-            var extra = new List<(Mesh, Matrix4x4, Material[])>();
-            foreach (var c in Graphics.Calls)
-            {
-                var mats = new Material[c.Mesh.subMeshCount];
-                for (int i = 0; i < mats.Length; i++) mats[i] = i == c.Sub ? c.Mat : null;
-                for (int k = 0; k < c.Count; k++) extra.Add((c.Mesh, c.M[k], mats));
-            }
-            Graphics.Calls.Clear();
-            Program.scene.Clear();
-            var terrainTex = typeof(WorldView).GetField("terrainTex", BF).GetValue(WorldView.I);
-            int renderers = 0;
-            foreach (var go in World.Objects)
-            {
-                if (go == null || !go.activeInHierarchy) continue;
-                var mf = go.GetComponent<MeshFilter>(); var mr = go.GetComponent<MeshRenderer>();
-                if (mf == null || mr == null || !mr.enabled || mf.sharedMesh == null) continue;
-                var sm = mr.sharedMaterials;
-                if ((sm.Length == 0 || sm[0] == null) && (mf.sharedMesh.name ?? "").StartsWith("terrain"))
-                    sm = new[] { new Material((Shader)null) { name = "Gelände", mainTexture = terrainTex } };
-                Program.scene.Add((mf.sharedMesh, go.transform.localToWorldMatrix, sm));
-                renderers++;
-            }
-            Vector3 cam, target;
-            if (s.Cam.HasValue) { cam = s.Cam.Value; target = s.Target.Value; }
-            else { var ct = CameraRig.I.Cam.transform; cam = ct.position; target = cam + ct.forward * 10f; }
-            var me = app.Me;
-            Info($"Zwischensequenz {CameraRig.I.Cinematic}, Modus {app.Mode}, UI {UIState.Screen}, {renderers} Renderer, {extra.Count} Instanzen, Kamera {cam} → {target}, MIKO {PlayerController.I.RenderPos} schläft {me.Sleeping}");
-            // Schlagschatten der Gebäude (RP_SCHATTEN=1): Sonne wie im Spiel (Atmosphere), Boxen aus dem Layout
-            if (Environment.GetEnvironmentVariable("RP_SCHATTEN") == "1" && Atmosphere.I != null && Atmosphere.I.Sun != null)
-            {
-                Program.ShadowLayout = WorldGen.Get(s.Planet);
-                Program.SunDir = -Atmosphere.I.Sun.transform.forward;
-                Info($"Sonne: Richtung {Program.SunDir}, Höhe {Mathf.Asin(Mathf.Clamp(Program.SunDir.normalized.y, -1f, 1f)) * Mathf.Rad2Deg:0.0}°, Schattenweite {QualitySettings.shadowDistance:0} m");
-            }
-            else Program.ShadowLayout = null;
-            // RP_EXPORT=1: Szene für die Shader-Vorschau (Tools/GpuPreview) statt des einfachen Software-Bilds
-            if (Environment.GetEnvironmentVariable("RP_EXPORT") == "1") SceneExport.Write(System.IO.Path.Combine(outDir, s.Name), cam, target, CameraRig.I.Cam.fieldOfView, Program.scene, extra);
-            else Program.Render(System.IO.Path.Combine(outDir, s.Name + ".ppm"), cam, target, extra, s.Planet);
+            Capture(app, s, outDir);
         }
         CollectWarnings();
         Problems.RemoveAll(p => p.Contains("wird nicht unterstützt – Rückfall auf Standard"));
         Console.WriteLine(Problems.Count == 0 ? "Aufnahmen: keine Probleme." : "Aufnahmen: " + Problems.Count + " Probleme");
         foreach (var p in Problems) Console.WriteLine(" - " + p.Split('\n')[0]);
         return Problems.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>Ein Bild mit Aufzeichnung der Instanz-Draws laufen lassen und als Bild bzw. Szenen-Export speichern.</summary>
+    static void Capture(GameApp app, Shot s, string outDir)
+    {
+        // ein Bild mit Aufzeichnung der Instanz-Draws
+        Graphics.Calls.Clear(); Graphics.Record = true;
+        Frame(1f / 30f);
+        Graphics.Record = false;
+        var extra = new List<(Mesh, Matrix4x4, Material[])>();
+        foreach (var c in Graphics.Calls)
+        {
+            var mats = new Material[c.Mesh.subMeshCount];
+            for (int i = 0; i < mats.Length; i++) mats[i] = i == c.Sub ? c.Mat : null;
+            for (int k = 0; k < c.Count; k++) extra.Add((c.Mesh, c.M[k], mats));
+        }
+        Graphics.Calls.Clear();
+        Program.scene.Clear();
+        var terrainTex = typeof(WorldView).GetField("terrainTex", BF).GetValue(WorldView.I);
+        int renderers = 0;
+        foreach (var go in World.Objects)
+        {
+            if (go == null || !go.activeInHierarchy) continue;
+            var mf = go.GetComponent<MeshFilter>(); var mr = go.GetComponent<MeshRenderer>();
+            if (mf == null || mr == null || !mr.enabled || mf.sharedMesh == null) continue;
+            var sm = mr.sharedMaterials;
+            if ((sm.Length == 0 || sm[0] == null) && (mf.sharedMesh.name ?? "").StartsWith("terrain"))
+                sm = new[] { new Material((Shader)null) { name = "Gelände", mainTexture = terrainTex } };
+            Program.scene.Add((mf.sharedMesh, go.transform.localToWorldMatrix, sm));
+            renderers++;
+        }
+        Vector3 cam, target;
+        if (s.Cam.HasValue) { cam = s.Cam.Value; target = s.Target.Value; }
+        else { var ct = CameraRig.I.Cam.transform; cam = ct.position; target = cam + ct.forward * 10f; }
+        var me = app.Me;
+        Info($"Zwischensequenz {CameraRig.I.Cinematic}, Modus {app.Mode}, UI {UIState.Screen}, {renderers} Renderer, {extra.Count} Instanzen, Kamera {cam} → {target}, MIKO {(PlayerController.I != null ? PlayerController.I.RenderPos : Vector3.zero)} schläft {(me != null && me.Sleeping)}");
+        // Schlagschatten der Gebäude (RP_SCHATTEN=1): Sonne wie im Spiel (Atmosphere), Boxen aus dem Layout
+        if (Environment.GetEnvironmentVariable("RP_SCHATTEN") == "1" && Atmosphere.I != null && Atmosphere.I.Sun != null)
+        {
+            Program.ShadowLayout = WorldGen.Get(s.Planet);
+            Program.SunDir = -Atmosphere.I.Sun.transform.forward;
+            Info($"Sonne: Richtung {Program.SunDir}, Höhe {Mathf.Asin(Mathf.Clamp(Program.SunDir.normalized.y, -1f, 1f)) * Mathf.Rad2Deg:0.0}°, Schattenweite {QualitySettings.shadowDistance:0} m");
+        }
+        else Program.ShadowLayout = null;
+        // RP_EXPORT=1: Szene für die Shader-Vorschau (Tools/GpuPreview) statt des einfachen Software-Bilds
+        if (Environment.GetEnvironmentVariable("RP_EXPORT") == "1") SceneExport.Write(System.IO.Path.Combine(outDir, s.Name), cam, target, CameraRig.I.Cam.fieldOfView, Program.scene, extra);
+        else Program.Render(System.IO.Path.Combine(outDir, s.Name + ".ppm"), cam, target, extra, s.Planet);
+    }
+
+    /// <summary>RP_FILM=1: je Intro-Einstellung ein Bild (nach 60 % ihrer Dauer), danach die Planetenwahl.</summary>
+    static int Film(GameApp app, string outDir, string filter)
+    {
+        Run(0.5f, 1f / 30f, t => AudioManager.FakeIntroTime = t);
+        foreach (var sh in IntroTimeline.Shots)
+        {
+            if (filter != null && !("intro_" + sh.Id).Contains(filter)) continue;
+            float at = sh.Start + (sh.End - sh.Start) * 0.6f;
+            Run(0.7f, 1f / 30f, t => AudioManager.FakeIntroTime = at - 0.7f + t);
+            Capture(app, new Shot { Name = "intro_" + sh.Id, Planet = "terra" }, outDir);
+        }
+        AudioManager.FakeIntroTime = IntroTimeline.Total + 2.5f; Run(0.3f);
+        AudioManager.FakeIntroTime = -1; Run(4f);
+        if (filter == null || "planetenwahl".Contains(filter)) Capture(app, new Shot { Name = "planetenwahl", Planet = "terra" }, outDir);
+        return 0;
     }
 
     static void SetMikoYaw(Game g, string pid, float yaw)

@@ -88,8 +88,10 @@ class Prog:
         hlsl = re.sub(r"\bsampler2D(?:_float)?\s+(\w+)\s*;", r"Texture2D \1; SamplerState sampler_\1;", hlsl)
         for bi, (stage, entry) in enumerate((("vert", vs), ("frag", fs))):
             incs = "".join(open(os.path.join(HERE, "inc", f), encoding="utf-8").read() for f in sorted(os.listdir(os.path.join(HERE, "inc"))))
-            key = os.path.join(CACHE, hashlib.sha1((hlsl + incs + stage + entry).encode()).hexdigest())
-            if not os.path.exists(key + ".json"):
+            final = os.path.join(CACHE, hashlib.sha1((hlsl + incs + stage + entry).encode()).hexdigest())
+            key = final
+            if not os.path.exists(final + ".json"):
+                key = final + "." + str(os.getpid())   # mehrere Läufe gleichzeitig: erst fertig, dann umbenennen
                 open(key + ".hlsl", "w", encoding="utf-8").write(hlsl)
                 tool(["glslangValidator", "-D", "-V", "-S", stage, "-e", entry, "--hlsl-iomap", "--auto-map-bindings", "--auto-map-locations",
                       "-I" + os.path.join(HERE, "inc"), "-o", key + ".spv", key + ".hlsl"])
@@ -97,6 +99,8 @@ class Prog:
                 open(key + ".glsl", "w").write(g)
                 j = tool(["spirv-cross", key + ".spv", "--reflect"])
                 open(key + ".json", "w").write(j)
+                for e in (".hlsl", ".spv", ".glsl", ".json"): os.replace(key + e, final + e)
+                key = final
             g = open(key + ".glsl").read()
             refl = json.load(open(key + ".json"))
             g = re.sub(r"layout\(binding = \d+\) uniform sampler", "uniform sampler", g)
@@ -244,7 +248,7 @@ class Renderer:
 
     def kind(self, mat):
         s, root = mat["shader"], mat["root"] or mat["name"]
-        for k, f in (("RePlanet/Terrain", "terrain"), ("RePlanet/Surface", "surface"), ("RePlanet/Window", "window"), ("RePlanet/Water", "water")):
+        for k, f in (("RePlanet/Terrain", "terrain"), ("RePlanet/Surface", "surface"), ("RePlanet/Window", "window"), ("RePlanet/Water", "water"), ("RePlanet/Grass", "grass"), ("RePlanet/Planet", "planet"), ("RePlanet/PlanetAtmosphere", "patm")):
             if s == k:
                 return f
         if root.startswith("RP_ParticleAdd"): return "add"
@@ -258,7 +262,7 @@ class Renderer:
     def program(self, kind):
         if kind in self.progs:
             return self.progs[kind]
-        files = {"terrain": "RePlanetTerrain.shader", "surface": "RePlanetSurface.shader", "window": "RePlanetWindow.shader"}
+        files = {"terrain": "RePlanetTerrain.shader", "surface": "RePlanetSurface.shader", "window": "RePlanetWindow.shader", "grass": "RePlanetGrass.shader"}
         if kind in files:
             body, full, src = shader_source(files[kind])
             m = re.search(r"vertex:(\w+)", full)
@@ -272,6 +276,9 @@ class Renderer:
             p = Prog(self.ctx, SHADOW, "rp_vert", "rp_frag", kind); p.defs = {}
         elif kind == "water":
             body, full, src = shader_source("RePlanetWater.shader")
+            p = Prog(self.ctx, body, "vert", "frag", kind); p.defs = defaults(src)
+        elif kind in ("planet", "patm"):
+            body, full, src = shader_source("RePlanetPlanet.shader" if kind == "planet" else "RePlanetPlanetAtmosphere.shader")
             p = Prog(self.ctx, body, "vert", "frag", kind); p.defs = defaults(src)
         elif kind == "sky":
             body, full, src = shader_source("RePlanetSky.shader")
@@ -305,7 +312,7 @@ class Renderer:
             if base in want:
                 f, o = want[base]
                 size = {"3f": 12, "2f": 8, "4f": 16}[f]
-                content.append((self.vbos[me], "%dx %s %dx" % (o, f, 56 - o - size) if o else "%s %dx" % (f, 56 - size), a))
+                content.append((self.vbos[me], (("%dx " % o) if o else "") + f + ((" %dx" % (56 - o - size)) if o + size < 56 else ""), a))
             elif base in ("m0", "m1", "m2"):
                 o = int(base[1]) * 16
                 content.append((inst, ("%dx " % o if o else "") + "4f" + (" %dx" % (32 - o) if o < 32 else "") + "/i", a))
@@ -316,7 +323,7 @@ class Renderer:
         ctx, sc, W, H = self.ctx, self.sc, self.W, self.H
         self.build()
         cam = np.array(sc["cam"], float)
-        near, far = 0.3, 800.0
+        near, far = 0.3, max(200.0, float(sc.get("far", 800.0)))
         V, r, u, f = look_at(cam, sc["target"])
         P = persp(sc["fov"], W / H, near, far)
         self.V, self.P, self.cam, self.axes, self.near, self.far = V, P, cam, (r, u, f), near, far
@@ -387,46 +394,58 @@ class Renderer:
         for x in (colr, norm): x.repeat_x = x.repeat_y = False
         dep.compare_func = ""; dep.filter = (moderngl.NEAREST, moderngl.NEAREST)
         rfb = ctx.framebuffer([colr, norm], dep)
-        fb.use(); fb.clear(0, 0, 0, 1, depth=1.0)
+        bgc = col(sc["clear"]) if "clear" in sc else [0, 0, 0, 1]
+        fb.use(); fb.clear(*bgc, depth=1.0)
         ctx.enable(moderngl.CULL_FACE); ctx.front_face = "ccw" if args.flip else "cw"
         self.pass_draws(("terrain", "std", "surface", "window", "unlit"))
+        # Gras: nicht in Tiefen-/Normalentextur (eigener RenderType, kein Schatten-Pass) → vorher auflösen
+        self.resolve_depth(cms, nms, dms, colr, norm, dep)
+        fb.use(); ctx.disable(moderngl.CULL_FACE); self.pass_draws(("grass",))
+        fbo = ctx.framebuffer([cms], dms); fbo.use(); ctx.enable(moderngl.CULL_FACE); self.pass_draws(("planet",)); fb.use()
         # Himmel
         ctx.disable(moderngl.CULL_FACE); ctx.depth_func = "<="
         M = P @ V; c4 = np.eye(4); c4[:3, 3] = cam
         MS = M @ c4; MS = MS.copy(); MS[2] = MS[3] * 0.999999
         sv["unity_MatrixVP"] = MS
-        sky.set(sv); sky.bind({}, self.def_tex)
+        sky.set(sv); sky.bind({}, self.def_tex); sky_on = "clear" not in sc
         fbs = ctx.framebuffer([cms], dms); fbs.use()
+
         cb = []
         for ax in range(3):
             for sg in (-1, 1):
                 a = np.zeros(3); a[ax] = sg; b1 = np.roll(np.abs(a), 1); b2 = np.roll(np.abs(a), 2)
                 qd = [a + sx * b1 + sy * b2 for sx, sy in ((-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1))]
                 cb += qd
-        ctx.vertex_array(sky.p, [(ctx.buffer((np.array(cb, np.float32) * 50).tobytes()), "3f", sky.attrs[0])]).render(moderngl.TRIANGLES)
+        if sky_on: ctx.vertex_array(sky.p, [(ctx.buffer((np.array(cb, np.float32) * 50).tobytes()), "3f", sky.attrs[0])]).render(moderngl.TRIANGLES)
         def resolve(att=(0, 1)):
             for i in att:
                 a = ctx.framebuffer([(cms, nms)[i]], dms) if i == 0 else ctx.framebuffer([nms])
-                b = ctx.framebuffer([(colr, norm)[i]], dep) if i == 0 else ctx.framebuffer([norm])
+                b = ctx.framebuffer([(colr, norm)[i]])
                 GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, a.glo); GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, b.glo)
-                GL.glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL.GL_COLOR_BUFFER_BIT | (GL.GL_DEPTH_BUFFER_BIT if i == 0 else 0), GL.GL_NEAREST)
-        resolve()
+                GL.glBlitFramebuffer(0, 0, W, H, 0, 0, W, H, GL.GL_COLOR_BUFFER_BIT, GL.GL_NEAREST)
         self.def_tex["_CameraDepthTexture"] = dep; self.def_tex["_CameraDepthNormalsTexture"] = norm
         # Durchsichtiges
         fbs.use(); ctx.enable(moderngl.BLEND | moderngl.CULL_FACE); ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE_MINUS_SRC_ALPHA; fbs.depth_mask = False
         self.pass_draws(("water",)); ctx.disable(moderngl.CULL_FACE); self.pass_draws(("fade", "unlit_t"))
         ctx.blend_func = moderngl.SRC_ALPHA, moderngl.ONE; self.pass_draws(("add",))
+        ctx.blend_func = moderngl.ONE, moderngl.ONE; ctx.enable(moderngl.CULL_FACE); ctx.cull_face = "front"; self.pass_draws(("patm",)); ctx.cull_face = "back"
         ctx.disable(moderngl.BLEND | moderngl.DEPTH_TEST)
         resolve((0,))
         self.colr = colr
         return colr
+
+    def resolve_depth(self, cms, nms, dms, colr, norm, dep):
+        ctx = self.ctx
+        for src, dst, bits in ((ctx.framebuffer([cms], dms), ctx.framebuffer([colr], dep), GL.GL_COLOR_BUFFER_BIT | GL.GL_DEPTH_BUFFER_BIT), (ctx.framebuffer([nms]), ctx.framebuffer([norm]), GL.GL_COLOR_BUFFER_BIT)):
+            GL.glBindFramebuffer(GL.GL_READ_FRAMEBUFFER, src.glo); GL.glBindFramebuffer(GL.GL_DRAW_FRAMEBUFFER, dst.glo)
+            GL.glBlitFramebuffer(0, 0, self.W, self.H, 0, 0, self.W, self.H, bits, GL.GL_NEAREST)
 
     def pass_draws(self, kinds):
         for d in self.draws:
             if d[3] not in kinds: continue
             mat = self.sc["mats"][d[2]]; p = self.program(d[3])
             v = dict(self.base); v.update(self.matvals(p, mat, d[3]))
-            if d[3] == "water":
+            if d[3] in ("water", "planet", "patm"):
                 m = np.eye(4); m[:3] = np.frombuffer(d[4].read(48), np.float32).reshape(3, 4); v["unity_ObjectToWorld"] = m
             p.set(v)
             tx = {n: self.tex(i) for n, i in mat["texs"].items()}

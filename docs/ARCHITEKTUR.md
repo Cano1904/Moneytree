@@ -120,6 +120,11 @@ Alles serverautoritativ in `Core/Sim/GameFeatures.cs` (Aktionen `wait`, `fasttra
   auf einer gekrümmten Wolkenschicht mit Selbstverschattung, Nebel, Sternen, zwei Himmelskörpern mit Atmosphärensaum
   und Polarlicht. `Atmosphere` mischt je Planet die Paletten für Tag, Dämmerung, Nacht und Sturm.
   Vorschau ohne Unity: `python3 Tools/SkyPreview/sky_preview.py <ordner>` (rechnet die Shader-Mathematik nach).
+* **Oberflächen/Gras:** `SurfaceLook` (`RePlanetSurface.shader`), `GrassField` (`RePlanetGrass.shader`, Instancing um die Kamera, Zellen
+  zwischengespeichert). `ShaderProbe` prüft beide beim ersten Gebrauch per Mini-Bild; bei Misserfolg Standard-Shader bzw. kein Gras.
+* **Bildvorschau mit echten Shadern:** in `Tools/RenderHarness` `RP_EXPORT=1 RP_EIGENE_SHADER=1 dotnet bin/Release/net8.0/Harness.dll shots <ordner>`
+  (Intro und Planetenwahl zusätzlich mit `RP_FILM=1`), danach `python3 Tools/GpuPreview/render.py <ordner>/<szene> bild.png`.
+  `Tools/GpuPreview/postfx.py` bildet `PostFX.cs` nach und muss bei Änderungen dort mitgezogen werden.
 * **Gelände:** Höhenfeld-Mesh mit prozeduraler Textur; Verschmutzung nimmt mit der Reinigung ab, Begrünung wächst.
 * **Müll:** alle Objekte per GPU-Instancing (`TrashRenderer`), Sichtweiten-Culling, Schatten nur in der Nähe.
 * **Stadt erwacht:** Nach einem Projekt schalten sich Fenster und Laternen des Bereichs nacheinander ein,

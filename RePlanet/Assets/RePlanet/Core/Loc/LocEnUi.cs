@@ -49,7 +49,7 @@ namespace RePlanet.Core
             e("Sichtfeld", "Field of view"); e("Leistungsanzeige", "Performance overlay");
             e("Oben links: Bildrate (aktuell, Minimum und Mittel der letzten 5 Sekunden), Bildzeit, Draw-Calls, Qualitätsstufe und Auflösung.",
               "Top left: frame rate (current, minimum and average of the last 5 seconds), frame time, draw calls, quality level and resolution.");
-            e("Detail-Shader (experimentell, wirkt nach Neustart)", "Detail shaders (experimental, takes effect after restart)");
+            e("Detail-Oberflächen (wirkt nach Neustart)", "Surface detail (takes effect after restart)");
             e("Gesamtlautstärke", "Master volume"); e("Musik", "Music"); e("Effekte", "Effects"); e("Umgebung", "Ambience"); e("Oberfläche", "Interface");
             e("Stimmen & Roboterlaute", "Voices & robot sounds"); e("Stumm, wenn das Spiel nicht im Vordergrund ist", "Mute when the game is in the background");
             e("Erzähler im Spiel", "In-game narrator");

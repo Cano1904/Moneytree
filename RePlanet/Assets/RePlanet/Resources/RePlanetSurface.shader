@@ -3,7 +3,7 @@
 // y = Bodennähe (1 am Wandfuß). Daraus entstehen im Objektraum projiziert: Putz mit Wasserflecken, Regenschlieren und
 // abgeplatzten Stellen (Ziegel darunter), Beton mit Schalungsfugen, Ziegel im Verband, Wellblech mit Rostläufern, Lack mit Kratzern, Rost, Asphalt mit Körnung und Rissen, Gummi, Holz, Fliesen, Stein. Detail blendet mit der Entfernung aus.
 // Parameter: Runtime/Render/SurfaceLook.cs.
-// Nur aktiv, wenn die Einstellung „Detail-Shader“ an ist (Standard: aus – dann Standard-Shader mit Palette).
+// Aktiv, wenn die Einstellung „Detail-Oberflächen“ an ist und der Selbsttest beim Start besteht (Runtime/Render/ShaderProbe.cs).
 // Absichtlich OHNE Normalen-Ausgabe (o.Normal/INTERNAL_DATA/Ersatz-Tangenten): Die frühere Relief-Berechnung über
 // Bildschirmableitungen war der riskanteste Teil (in Unity erschienen die Teile reinweiß). Fugen und Relief wirken jetzt
 // über Grundfarbe und Umgebungsverdeckung; alle Ausgaben sind begrenzt (keine NaN/Unendlich-Werte in den HDR-Puffer).
@@ -76,7 +76,7 @@ Shader "RePlanet/Surface"
         {
             half4 pal = tex2D(_MainTex, IN.uv_MainTex) * _Color;
             float cls = _SurfClass >= 0 ? _SurfClass : floor(IN.sdata.x + 0.002);
-            float rnd = frac(IN.sdata.x);
+            float rnd = floor(frac(IN.sdata.x) * 1024.0 + 0.5) / 1024.0; // quantisiert (Interpolation, siehe Fenster-Shader)
             float low = saturate(IN.sdata.y);
             float3 p = IN.oPos;
             // Normale ohne normalize(): eine Null-Normale (entartetes Dreieck) ergäbe sonst NaN
@@ -230,9 +230,15 @@ Shader "RePlanet/Surface"
             }
             else                            // Stein / Quader
             {
+                // Gesteinsschichten (verwirbelte Bänder nach Höhe) und Klüfte, nur an größeren Wänden
+                float big = wall;
+                float bandH = p.y + (dA.r - 0.5) * 1.3 + dB.r * 0.3;
+                float band = sin(bandH * 2.1) * 0.5 + 0.5, band2 = sin(bandH * 5.7 + rnd * 9.0) * 0.5 + 0.5;
+                alb *= lerp(1.0, lerp(0.74, 1.2, band * 0.65 + band2 * 0.35), big * 0.8);
                 alb *= lerp(0.78, 1.12, dA.r) * lerp(0.86, 1.08, dC.g) * lerp(0.9, 1.05, dB.r);
-                alb *= 1.0 - (1.0 - dB.b) * 0.35;
-                h = dC.g * 0.006 + dA.r * 0.004;
+                float ledge = smoothstep(0.86, 1.0, band2) * big;   // schattige Kante unter jeder Schicht
+                alb *= 1.0 - max((1.0 - dB.b) * 0.35, ledge * 0.3);
+                h = dC.g * 0.006 + dA.r * 0.004 - ledge * 0.006;
                 smooth *= 0.6;
             }
 

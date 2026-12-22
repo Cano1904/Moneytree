@@ -353,7 +353,7 @@ allem Müll), **Hochformat 9:16** für kurze Videos, Sprung zu Aussichtspunkten.
   Kopfneigen im Leerlauf, Zittern in der Kälte. Der Roboterlaut [G] ist jetzt auch beim Mitspieler sichtbar.
 
 - Grafik vollständig prozedural: Gelände als Höhenfeld mit Verschmutzung, die beim Aufräumen abnimmt, und Bodenbewuchs,
-  der mit der Ökologie wächst; Müll per GPU-Instancing; eigener Himmels-Shader mit Wolken, Sternen, Himmelskörpern und
+  der mit der Ökologie wächst (dichtes, windbewegtes Gras auf TERRA und PELAGIA); Müll per GPU-Instancing; eigener Himmels-Shader mit Wolken, Sternen, Himmelskörpern und
   Polarlicht; Wetterpartikel; animiertes Wasser.
 - Audio vollständig prozedural: Effekte, planetenspezifische Musik (eigene Tonleitern je Planet), Intro-Score.
 - **Stadtklänge:** Mit der Wiederherstellung kehren Vögel (auf PELAGIA Möwen), Blätterrauschen, plätschernde Brunnen und – wenn

@@ -143,6 +143,18 @@ Shader-Prüfung OK, Server-Rauchtest 17/17.
 - Nicht in Unity getestet: Wurfgefühl/Zielvorschau, Explosion (Licht, Partikel, Kamerawackeln), Überschlag und Ruß am Roboter, Funkeln,
   Vitrine-Symbole, Klangbild der neuen Synth-Klänge, Controller-Belegung B.
 
+## Grafik-Überarbeitung (Version 7)
+- **Vorschau mit echten Shadern:** `Tools/GpuPreview` zeichnet exportierte Spielszenen mit den echten Shadern auf der CPU (Mesa llvmpipe).
+  Damit wurden die Fehler gefunden, die vorher niemand sehen konnte. Bilder: `docs/vorschau/grafik_v7_*.jpg` (Vorschau, keine Unity-Screenshots).
+- **Farben/Licht:** AgX-Tonwertkurve statt ACES, kühle Schattenseiten statt einfarbiger Szenen, neue Tages- und Nachtfarben je Planet,
+  hellere Nächte, PYRA mit Ockersand/graubrauner Straße/rostroten Felsen, NIVALIS mit neutralem Schnee.
+- **Oberflächen:** Detail-Shader (abgeplatzter Putz, Rost, Schmutz) ist jetzt Standard. `ShaderProbe` testet Oberflächen- und Gras-Shader
+  beim ersten Gebrauch auf der Grafikkarte und fällt bei falschem Ergebnis auf den Standard-Shader zurück (Meldung in der Konsole).
+- **Gras:** `GrassField` + `RePlanetGrass.shader` auf TERRA und PELAGIA (Wind, weicht MIKO aus); Auffrischen auf mehrere Bilder verteilt.
+- **Weitere:** Umgebungsverdeckung mit zwei Radien und Weichzeichner, klarere Wolken, ruhigeres Wasser, Schneewehen statt Fleckmuster,
+  Nebelband und feinere Planeten in der Planetenwahl, höhere Schattenauflösung (Hoch: 4 Kaskaden).
+- Nicht in Unity getestet: alles oben Genannte auf echter GPU, insbesondere Selbsttest, Gras-Instancing, Bildrate mit den neuen Schatten.
+
 ## Grenzen (Stand dieser Umgebung)
 - Kein Unity-Editor, kein Unity-Laufzeittest, keine echten Spiel-Screenshots, keine gebaute .exe.
 - Shader wurden nicht mit Unitys Compiler übersetzt (nur glslang-Prüfung).

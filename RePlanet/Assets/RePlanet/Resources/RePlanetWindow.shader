@@ -47,7 +47,10 @@ Shader "RePlanet/Window"
         void surf(Input IN, inout SurfaceOutputStandard o)
         {
             float2 uv = IN.wdata.xy;
-            float id = frac(IN.wdata.z) + floor(IN.wdata.z) * 0.137;
+            // Der Zufallswert ist je Fenster konstant, kommt nach der Interpolation aber minimal ungenau an; die Hash-Funktionen
+            // unten verstärken das und kippten sonst von Pixel zu Pixel (Gekrissel auf Sprossen und Rahmen) → quantisieren
+            float idq = floor(IN.wdata.z * 2048.0 + 0.5) / 2048.0;
+            float id = frac(idq) + floor(idq) * 0.137;
             float2 fw = max(fwidth(uv), 1e-5);
             float2 e = min(uv, 1.0 - uv);
 

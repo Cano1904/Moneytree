@@ -307,16 +307,16 @@ namespace RePlanet
             if (at == null) return;
             var L = at.Look;
             L.AutoExposure = false;
-            L.Exposure = 0.95f;
-            L.Contrast = 1.08f;
-            L.Saturation = 1.28f;
-            L.Vibrance = 0.55f;
+            L.Exposure = 1.05f;
+            L.Contrast = 1.2f;
+            L.Saturation = 1.1f;
+            L.Vibrance = 0.15f;
             L.SplitAmount = 0.2f;
             L.ShadowTint = new Color(0.36f, 0.3f, 0.78f);
             L.HighlightTint = new Color(1f, 0.86f, 0.7f);
             L.Vignette = 0.42f;
             L.VignetteColor = new Color(0.14f, 0.1f, 0.24f);
-            L.Bloom = 0.38f;
+            L.Bloom = 0.26f;
             L.BloomThreshold = 0.85f;
             L.ShaftStrength = 0f;
             L.Outline = 0f;
@@ -382,25 +382,10 @@ namespace RePlanet
                 if (d.sqrMagnitude < 1e-4f) continue;
                 d.Normalize();
                 var c = Color.Lerp(new Color(0.7f, 0.82f, 1f), new Color(1f, 0.85f, 0.7f), rnd());
-                c *= 0.7f + rnd() * 0.3f; c.a = 1f;
+                c *= 0.45f + Mathf.Pow(rnd(), 3f) * 0.9f; c.a = 1f; // viele schwache, wenige helle
                 // gut sichtbar: 2–5 Pixel bei 1080p, einzelne große Sterne
                 float size = (34f + rnd() * 60f) * (rnd() < 0.04f ? 2.4f : 1f);
                 Quad(verts, uvs, cols, tris, d * 16000f, d, size, c);
-            }
-            // Farbige Nebel (große, schwache Flächen)
-            Color[] neb = { new Color(0.55f, 0.22f, 0.85f), new Color(0.15f, 0.45f, 0.95f), new Color(0.95f, 0.3f, 0.45f), new Color(1f, 0.55f, 0.2f), new Color(0.15f, 0.8f, 0.75f) };
-            for (int k = 0; k < 34; k++)
-            {
-                var d = (band * new Vector3(Mathf.Cos(k * 0.61f), (rnd() - 0.5f) * 0.35f, Mathf.Sin(k * 0.61f))).normalized;
-                var c = neb[k % neb.Length] * (0.22f + rnd() * 0.22f); c.a = 1f;
-                Quad(verts, uvs, cols, tris, d * 15000f, d, 3000f + rnd() * 5200f, c);
-            }
-            // helle Nebelkerne (kleiner, kräftiger) für Tiefe
-            for (int k = 0; k < 10; k++)
-            {
-                var d = (band * new Vector3(Mathf.Cos(k * 1.7f + 0.4f), (rnd() - 0.5f) * 0.25f, Mathf.Sin(k * 1.7f + 0.4f))).normalized;
-                var c = Color.Lerp(neb[(k * 2) % neb.Length], Color.white, 0.25f) * (0.35f + rnd() * 0.2f); c.a = 1f;
-                Quad(verts, uvs, cols, tris, d * 14800f, d, 1100f + rnd() * 1600f, c);
             }
             var m = new Mesh { name = "Sterne", indexFormat = IndexFormat.UInt32 };
             m.SetVertices(verts); m.SetUVs(0, uvs); m.SetColors(cols); m.SetTriangles(tris, 0);
@@ -411,6 +396,73 @@ namespace RePlanet
             var mr = go.AddComponent<MeshRenderer>();
             mr.sharedMaterial = TexMat(Mats.ParticleAdd, Soft(), Color.white, "Sterne");
             mr.shadowCastingMode = ShadowCastingMode.Off; mr.receiveShadows = false;
+
+            // Nebelband: viele große, stark überlappende Wolkenfetzen in vier Formen (eigene Textur statt runder Flecken).
+            // Farbe wandert entlang des Bandes; zur Mitte hin heller und wärmer, außen blau-violett.
+            verts.Clear(); uvs.Clear(); cols.Clear(); tris.Clear();
+            Color[] neb = { new Color(0.42f, 0.2f, 0.72f), new Color(0.16f, 0.34f, 0.78f), new Color(0.72f, 0.26f, 0.5f), new Color(0.86f, 0.46f, 0.26f), new Color(0.14f, 0.52f, 0.6f) };
+            for (int k = 0; k < 90; k++)
+            {
+                float along = k / 90f * Mathf.PI * 2f + (rnd() - 0.5f) * 0.2f, across = (rnd() - 0.5f) * (rnd() < 0.7f ? 0.3f : 0.75f);
+                var d = (band * new Vector3(Mathf.Cos(along), across, Mathf.Sin(along))).normalized;
+                float hue = Mathf.Repeat(along / (Mathf.PI * 2f) * neb.Length + (rnd() - 0.5f) * 0.6f, neb.Length);
+                int h0 = (int)hue % neb.Length;
+                var c = Color.Lerp(neb[h0], neb[(h0 + 1) % neb.Length], hue - (int)hue) * Mathf.Lerp(0.34f, 0.12f, Mathf.Abs(across) / 0.375f); c.a = 1f;
+                int s0 = verts.Count;
+                Quad(verts, uvs, cols, tris, d * 15000f, d, 6500f + rnd() * 7500f, c);
+                // eine von vier Formen, zufällig gedreht/gespiegelt
+                int form = (int)(rnd() * 3.99f), rot = (int)(rnd() * 3.99f); bool flip = rnd() < 0.5f;
+                for (int q = 0; q < 4; q++)
+                {
+                    var u = uvs[s0 + (q + rot) % 4];
+                    corner[q] = new Vector2(((flip ? 1f - u.x : u.x) + form % 2) * 0.5f, (u.y + form / 2) * 0.5f);
+                }
+                for (int q = 0; q < 4; q++) uvs[s0 + q] = corner[q];
+            }
+            var nm = new Mesh { name = "Nebel", indexFormat = IndexFormat.UInt32 };
+            nm.SetVertices(verts); nm.SetUVs(0, uvs); nm.SetColors(cols); nm.SetTriangles(tris, 0);
+            nm.bounds = new Bounds(Vector3.zero, Vector3.one * 40000f);
+            var ng = new GameObject("Nebel");
+            ng.transform.SetParent(root, false);
+            ng.AddComponent<MeshFilter>().sharedMesh = nm;
+            var nr = ng.AddComponent<MeshRenderer>();
+            nr.sharedMaterial = TexMat(Mats.ParticleAdd, NebulaTexture(), Color.white, "Nebel");
+            nr.shadowCastingMode = ShadowCastingMode.Off; nr.receiveShadows = false;
+        }
+
+        static readonly Vector2[] corner = new Vector2[4];
+        static Texture2D nebulaTex;
+
+        /// <summary>Vier Nebelfetzen (2 × 2) aus verwirbeltem Rauschen mit Staubfilamenten, zum Rand weich auslaufend.</summary>
+        static Texture2D NebulaTexture()
+        {
+            if (nebulaTex != null) return nebulaTex;
+            const int n = 512, half = n / 2;
+            var px = new Color32[n * n];
+            System.Threading.Tasks.Parallel.For(0, n, y =>
+            {
+                for (int x = 0; x < n; x++)
+                {
+                    int fx = x / half, fy = y / half;
+                    float u = (x % half + 0.5f) / half, v = (y % half + 0.5f) / half;
+                    var p = new Vector3(u * 3.2f + fx * 17f, v * 3.2f + fy * 23f, 1.7f);
+                    float w = Fbm(p, 911, 3);
+                    var q = p + new Vector3(w * 1.8f, (1f - w) * 1.6f, 0f);
+                    float cloud = Fbm(q * 1.1f, 517, 5);
+                    float ridge = 1f - Mathf.Abs(Fbm(q * 1.7f + Vector3.one * 5f, 733, 4) * 2f - 1f);
+                    float dx = u * 2f - 1f, dy = v * 2f - 1f;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy) + (w - 0.5f) * 0.5f;
+                    float fall = Mathf.Clamp01(1f - r); fall = fall * fall * (3f - 2f * fall);
+                    float edge = Mathf.Clamp01((1f - Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy))) * 6f); // nie bis an den Kachelrand
+                    float a = Mathf.Clamp01((cloud - 0.36f) * 2.4f) * (0.45f + 0.75f * ridge * ridge) * fall * edge;
+                    byte b = (byte)(Mathf.Clamp01(a) * 255);
+                    px[y * n + x] = new Color32(b, b, b, b);
+                }
+            });
+            nebulaTex = new Texture2D(n, n, TextureFormat.RGBA32, true) { name = "PlanetselNebel", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear };
+            nebulaTex.SetPixels32(px);
+            nebulaTex.Apply(true);
+            return nebulaTex;
         }
 
         /// <summary>Quadrat senkrecht zu n (zeigt zur Bühnenmitte – die Kamera ist immer nahe der Mitte).</summary>
@@ -634,12 +686,14 @@ namespace RePlanet
 
         static Texture2D SurfaceTexture(PlanetDef pd, int index)
         {
-            const int w = 384, h = 192;
+            const int w = 1024, h = 512; // bildfüllend beim Anflug: fein genug für klare Küstenlinien
             var tex = new Texture2D(w, h, TextureFormat.RGBA32, true) { name = "Oberflaeche_" + pd.Id, wrapMode = TextureWrapMode.Repeat, anisoLevel = 2 };
             var px = new Color32[w * h];
             var g1 = UISkinColor(pd.Ground); var g2 = UISkinColor(pd.Ground2); var acc = UISkinColor(pd.Accent);
             int seed = 100 + index * 31;
-            for (int y = 0; y < h; y++)
+            // zeilenweise auf mehreren Kernen (reine Rechnung, keine Unity-Objekte)
+            System.Threading.Tasks.Parallel.For(0, h, y =>
+            {
                 for (int x = 0; x < w; x++)
                 {
                     var d = SphereDir(x, y, w, h);
@@ -689,6 +743,7 @@ namespace RePlanet
                     }
                     px[y * w + x] = c;
                 }
+            });
             tex.SetPixels32(px);
             tex.Apply(true);
             return tex;

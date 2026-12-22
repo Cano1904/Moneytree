@@ -28,11 +28,11 @@ namespace RePlanet
             switch (planet)
             {
                 case "pyra":
-                    return new Style { RockA = Mats.C(0xB0582E), RockB = Mats.C(0x5A2418), TintA = Mats.C(0xFF9050), TintB = Mats.C(0xC89070), Rim = Mats.C(0xFFB080), Variation = 0.3f, Saturation = 0.8f, Strata = 0.5f };
+                    return new Style { RockA = Mats.C(0xB0582E), RockB = Mats.C(0x5A2418), TintA = Mats.C(0xF0B868), TintB = Mats.C(0xD09A78), Rim = Mats.C(0xFFB080), Variation = 0.8f, Saturation = 0.75f, Strata = 0.5f };
                 case "pelagia":
                     return new Style { RockA = Mats.C(0xB08A9A), RockB = Mats.C(0x4A5A6A), TintA = Mats.C(0xFFC0B0), TintB = Mats.C(0x60C8B8), Rim = Mats.C(0xFFB0C8), Variation = 0.25f, Saturation = 1.0f, Strata = 0.4f };
                 case "nivalis":
-                    return new Style { RockA = Mats.C(0x7A78A8), RockB = Mats.C(0x34345A), TintA = Mats.C(0xD0DCFF), TintB = Mats.C(0xC8D0F0), Rim = Mats.C(0xB8C8F0), Variation = 0.12f, Saturation = 0.7f, Strata = 0.3f, Gloss = 0.35f,
+                    return new Style { RockA = Mats.C(0x7A78A8), RockB = Mats.C(0x34345A), TintA = Mats.C(0xF4F0EC), TintB = Mats.C(0xDCE6F4), Rim = Mats.C(0xB8C8F0), Variation = 0.5f, Saturation = 0.35f, Strata = 0.3f, Gloss = 0.35f,
                         ShallowClean = Mats.C(0x7AD0E0), DeepClean = Mats.C(0x1A3A6A) };
                 default:
                     return new Style { RockA = Mats.C(0x9A7858), RockB = Mats.C(0x4E3E32), TintA = Mats.C(0xF0C070), TintB = Mats.C(0x70B8A8), Rim = Mats.C(0xF0C890), Variation = 0.25f, Saturation = 1.0f, Strata = 0.35f };
@@ -99,7 +99,7 @@ namespace RePlanet
                 m.SetVectorArray("_RoadB", b);
                 m.SetFloat("_RoadCount", n);
                 bool marks = planet == "terra" || planet == "nivalis" || planet == "pelagia";
-                Color asphalt = planet == "pyra" ? new Color(0.42f, 0.25f, 0.18f) : planet == "nivalis" ? new Color(0.32f, 0.34f, 0.38f) : new Color(0.27f, 0.27f, 0.285f);
+                Color asphalt = planet == "pyra" ? new Color(0.39f, 0.32f, 0.27f) : planet == "nivalis" ? new Color(0.32f, 0.34f, 0.38f) : new Color(0.27f, 0.27f, 0.285f);
                 m.SetColor("_RoadColor", new Color(asphalt.r, asphalt.g, asphalt.b, marks ? 1f : 0f));
                 m.SetVector("_RoadStyle", new Vector4(planet == "pelagia" ? 1f : 0f, planet == "terra" || planet == "nivalis" ? 1f : 0f, planet == "pyra" ? 0.4f : 1f, planet == "nivalis" ? 1f : 0f));
                 var bs = layout.Base;

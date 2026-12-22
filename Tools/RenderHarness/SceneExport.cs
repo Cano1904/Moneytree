@@ -100,7 +100,9 @@ public static class SceneExport
                 lights.Add($"{{\"spot\":{(l.type == LightType.Spot ? "true" : "false")},\"pos\":{V(l.transform.position)},\"dir\":{V(l.transform.forward)},\"color\":{C(l.color)},\"intensity\":{F(l.intensity)},\"range\":{F(l.range)},\"angle\":{F(l.spotAngle)}}}");
             }
             var sun = RenderSettings.sun;
-            j.Append("\"cam\":" + V(cam) + ",\"target\":" + V(target) + ",\"fov\":" + F(fov) + ",\"time\":" + F(Time.time));
+            j.Append("\"cam\":" + V(cam) + ",\"target\":" + V(target) + ",\"fov\":" + F(fov) + ",\"far\":" + F(Camera.main != null ? Camera.main.farClipPlane : 800f) + ",\"time\":" + F(Time.time));
+            if (Camera.main != null && Camera.main.clearFlags == CameraClearFlags.SolidColor) j.Append(",\"clear\":" + C(Camera.main.backgroundColor));
+            j.Append(",\"fog\":" + (RenderSettings.fog ? "true" : "false"));
             j.Append(",\"sun\":{\"dir\":" + V(-sun.transform.forward) + ",\"color\":" + C(sun.color) + ",\"intensity\":" + F(sun.isActiveAndEnabled ? sun.intensity : 0f) + ",\"strength\":" + F(sun.shadowStrength) + "}");
             j.Append(",\"ambient\":[" + C(RenderSettings.ambientSkyColor) + "," + C(RenderSettings.ambientEquatorColor) + "," + C(RenderSettings.ambientGroundColor) + "]");
             j.Append(",\"fogColor\":" + C(RenderSettings.fogColor) + ",\"fogDensity\":" + F(RenderSettings.fogDensity) + ",\"shadowDistance\":" + F(QualitySettings.shadowDistance));

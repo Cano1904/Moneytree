@@ -830,6 +830,7 @@ namespace UnityEngine
         public Vector3[] vertices { get => V.ToArray(); set { CheckVerts(new List<Vector3>(value), "Mesh.vertices"); V = new List<Vector3>(value); } }
         public Vector3[] normals { get => N.ToArray(); set => N = new List<Vector3>(value); }
         public Vector2[] uv { get => UV.ToArray(); set => UV = new List<Vector2>(value); }
+        public Vector2[] uv2 { get { return UV2.ToArray(); } set { UV2 = new List<Vector2>(value); } }
         public Color[] colors { get => Col.ToArray(); set => Col = new List<Color>(value); }
         public Color32[] colors32 { set { } }
         public Vector4[] tangents { set { } }
@@ -839,7 +840,7 @@ namespace UnityEngine
 
     public class Texture : Object
     {
-        public TextureWrapMode wrapMode, wrapModeU, wrapModeV, wrapModeW; public FilterMode filterMode; public int anisoLevel; public float mipMapBias;
+        public TextureWrapMode wrapMode, wrapModeU, wrapModeV, wrapModeW; public FilterMode filterMode = FilterMode.Bilinear; public int anisoLevel; public float mipMapBias; // Unity-Vorgabe: bilinear
         public virtual int width => 0; public virtual int height => 0;
     }
     public class Texture2D : Texture
@@ -996,8 +997,10 @@ namespace UnityEngine
     public class TextMesh : Component { public Font font; public string text; public int fontSize; public float characterSize = 1f, lineSpacing = 1f, offsetZ; public TextAnchor anchor; public TextAlignment alignment; public Color color = Color.white; public FontStyle fontStyle; public bool richText; }
     public enum TextAnchor { UpperLeft, UpperCenter, UpperRight, MiddleLeft, MiddleCenter, MiddleRight, LowerLeft, LowerCenter, LowerRight }
     public enum TextAlignment { Left, Center, Right }
+    public enum RenderingPath { UsePlayerSettings = -1, VertexLit = 0, Forward = 1, DeferredShading = 3 }
     public class Camera : Behaviour
     {
+        public RenderingPath renderingPath;
         static Camera _main;
         /// <summary>Wie Unity: erste aktive Kamera mit Tag „MainCamera“ (oder explizit gesetzt).</summary>
         public static Camera main

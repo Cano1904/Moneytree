@@ -9,7 +9,7 @@ namespace RePlanet
     /// (Resources/RePlanetWindow.shader: Rahmen, Sprossen, Spiegelung, nachts teils beleuchtete Innenräume) und ein
     /// Piktogramm-Atlas für Schilder (Zahnrad, Kiste, Münze, Blitz, Gefahrenraute, Pfeile, Schiff …) statt Schrift.
     /// Alle Texturen entstehen einmal beim ersten Gebrauch und werden zwischengespeichert. Fehlen die Shader, werden sie
-    /// nicht unterstützt oder ist der Oberflächen-Shader abgeschaltet (Standard, siehe <see cref="DetailShadersAllowed"/>),
+    /// nicht unterstützt, fällt der Selbsttest durch oder ist er abgeschaltet (siehe <see cref="DetailShadersAllowed"/>),
     /// gibt es Standard-Materialien mit Farbpalette.
     /// </summary>
     public static class SurfaceLook
@@ -26,9 +26,10 @@ namespace RePlanet
         public static bool? ForceDetailShaders;
 
         /// <summary>
-        /// Darf der eigene Oberflächen-Shader benutzt werden? Standard: nein (<see cref="Settings.DetailShadersDefault"/>).
-        /// Hintergrund: In Unity erschienen alle Paletten-Teile (Gebäude, MIKO) mit ihm reinweiß; der Standard-Shader mit
-        /// Farbpalette ist der geprüfte, verlässliche Weg. Einschalten über die Einstellung „Detail-Shader“.
+        /// Darf der eigene Oberflächen-Shader benutzt werden? Standard: ja (<see cref="Settings.DetailShadersDefault"/>).
+        /// In einer früheren Fassung erschienen damit in Unity alle Paletten-Teile reinweiß; deshalb prüft ein Selbsttest beim
+        /// ersten Gebrauch das Ergebnis (<see cref="ProbeSurface"/>) und fällt sonst auf den Standard-Shader mit Palette zurück.
+        /// Abschalten über die Einstellung „Detail-Oberflächen“.
         /// </summary>
         public static bool DetailShadersAllowed
         {
@@ -50,7 +51,23 @@ namespace RePlanet
             if (loaded) return;
             loaded = true;
             if (DetailShadersAllowed) surface = Mats.CustomShader("RePlanetSurface", "RePlanet/Surface");
+            if (surface != null && !ForceDetailShaders.HasValue && !ProbeSurface()) surface = null;
             window = Mats.CustomShader("RePlanetWindow", "RePlanet/Window");
+        }
+
+        /// <summary>Selbsttest: zeichnet der Oberflächen-Shader auf diesem System richtig? (siehe <see cref="ShaderProbe"/>)</summary>
+        static bool ProbeSurface()
+        {
+            Material m = null; Texture2D dark = null;
+            try
+            {
+                dark = ShaderProbe.DarkTexture();
+                m = new Material(surface) { name = "RP_Probe", mainTexture = dark };
+                m.SetTexture("_DetailTex", DetailTex());
+                m.SetFloat("_Glossiness", 1f); m.SetFloat("_Metallic", 0f); m.SetFloat("_SurfClass", 1f);
+                return ShaderProbe.Plausible("Oberflächen", m);
+            }
+            finally { if (m != null) UnityEngine.Object.Destroy(m); if (dark != null) UnityEngine.Object.Destroy(dark); }
         }
 
         /// <summary>Ist der Oberflächen-Shader aktiv (Einstellung an und vom System unterstützt)?</summary>

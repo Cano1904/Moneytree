@@ -64,7 +64,7 @@ float3 RpLight(SurfaceOutputStandard o, float3 N, float3 wp)
         float3 L = lv * rsqrt(max(d2, 1e-6));
         float at = d2 * rp_LightPos[i].w; // 1/Reichweite²
         float att = saturate(1.0 - at) / (1.0 + 25.0 * at);
-        if (rp_LightDir[i].w > -1.5) { float ca = dot(-L, rp_LightDir[i].xyz); att *= saturate((ca - rp_LightDir[i].w) / max(1.0 - rp_LightDir[i].w, 1e-3) * 1.6); }
+        if (rp_LightDir[i].w > -1.5) { float ca = dot(-L, rp_LightDir[i].xyz); float ct = saturate((ca - rp_LightDir[i].w) / max(1.0 - rp_LightDir[i].w, 1e-3)); att *= ct * ct * (3.0 - 2.0 * ct); }
         c += RpBrdf(diff, spec, omr, o.Smoothness, N, V, L, rp_LightCol[i].rgb * att);
     }
     float pr = 1.0 - o.Smoothness;

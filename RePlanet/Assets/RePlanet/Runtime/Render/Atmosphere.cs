@@ -50,7 +50,7 @@ namespace RePlanet
             public float FogDay = 0.008f, FogStorm = 0.03f;
             /// <summary>Farbkorrektur (Split-Toning) der Nachbearbeitung: Tönung der Schatten und der Lichter.</summary>
             public Color GradeShadow = new Color(0.3f, 0.45f, 0.55f), GradeHighlight = new Color(1f, 0.85f, 0.65f);
-            public float Saturation = 1.05f, Contrast = 1.22f;
+            public float Saturation = 1.05f, Contrast = 1.38f;
             /// <summary>Wolkenbank (aufgetürmte Wolken am Horizont): Stärke und Höhe.</summary>
             public float Bank = 0.8f, BankHeight = 1f;
             /// <summary>Kühles Schattenlicht am Tag (Gegenfarbe zur warmen Sonne): trennt Licht- und Schattenseiten farblich.</summary>
@@ -84,21 +84,15 @@ namespace RePlanet
             public float AO = 0.9f;
         }
 
-        // ------------------------------------------------------------ Belichtungs-Kalibrierung (mit PostFX/ACES)
-        // Ziel: Mitteltöne um 0,18 (linear nach ACES), Weiß clippt nicht. Die Belichtung folgt dem tatsächlichen Licht
-        // (Sonne/Mond und Umgebung, auch wenn Intro oder Planetenwahl das Licht selbst setzen):
+        // ------------------------------------------------------------ Belichtungs-Kalibrierung (mit PostFX/AgX)
+        // Ziel: lesbare Mitteltöne, Weiß clippt nicht. Die Belichtung folgt dem tatsächlichen Licht (Sonne/Mond und Umgebung,
+        // auch wenn Intro oder Planetenwahl das Licht selbst setzen):
         //   Lichtschlüssel L = 0,6 · Sonnenstärke · Leuchtdichte(Sonnenfarbe) + Leuchtdichte(Umgebung Horizont)
-        //   Belichtung X = 0,48 · (1,08 / L)^0,75, begrenzt auf 0,3 … 1,35 (teilweise Anpassung wie ein Auge:
-        //   Sturm und Dämmerung bleiben dunkler, die Nacht wird lesbar).
-        // Nachgerechnet für TERRA am Tag (Sonne 1,2 × Farbe FFE2A8 → 0,94; Umgebung Wand 0,51 → L = 1,08, X = 0,48;
-        // Kontrast 1,08; ACES nach Narkowicz):
-        //   Albedo 0,5 in der Sonne (N·L 0,6): 0,48 · 0,5 · (0,94 · 0,6 + 0,51) = 0,26 → ACES 0,40 (sRGB 0,66)
-        //   Albedo 0,5 im Schatten:            0,48 · 0,5 · 0,51                = 0,12 → ACES 0,16 (sRGB 0,44)
-        //   Albedo 0,85 in voller Sonne:       0,48 · 0,85 · (0,94 + 0,51)      = 0,60 → ACES 0,70 (sRGB 0,85)
-        //   Himmel am Horizont (roh ≈ 0,95 · Himmelsbelichtung 1,3)            = 0,60 → ACES 0,70 (sRGB 0,85)
-        // Vorher (Sonne ×1,3, Belichtung 0,85, Kontrast 1,18): 0,74 / 0,34 / 0,93 / 0,82 – Weiß und Dunst liefen ins Clipping.
+        //   Belichtung X = KeyExposure · (KeyLight / L)^AdaptPower, begrenzt auf ExposureMin … ExposureMax (teilweise
+        //   Anpassung wie ein Auge: Sturm und Dämmerung bleiben dunkler, die Nacht wird lesbar).
+        // Abgestimmt an Bildern der echten Shader (Tools/GpuPreview) für alle Planeten und Tageszeiten.
         /// <summary>Bezugsbelichtung und Bezugslicht (TERRA am Tag) der automatischen Belichtung.</summary>
-        public const float KeyExposure = 0.78f, KeyLight = 1.35f, AdaptPower = 0.7f, ExposureMin = 0.4f, ExposureMax = 2.6f;
+        public const float KeyExposure = 0.78f, KeyLight = 1.35f, AdaptPower = 0.7f, ExposureMin = 0.4f, ExposureMax = 2.6f, CinematicExposureMax = 1.5f;
         /// <summary>Verstärkung der Sonne gegenüber dem Umgebungslicht (Kontrast Licht/Schatten).</summary>
         public const float SunKey = 1.25f;
         /// <summary>Himmels-Belichtung (Shader-_Exposure) am Tag bei laufender Nachbearbeitung – hält den Himmel neben der Landschaft lesbar.</summary>
@@ -124,11 +118,13 @@ namespace RePlanet
             float a = Lum(linear ? amb.linear : amb);
             float l = (0.6f * ls + a) / Mathf.Max(0.1f, brightness);
             if (float.IsNaN(l) || l <= 1e-3f) return ExposureMax;
-            return Mathf.Clamp(KeyExposure * Mathf.Pow(KeyLight / l, AdaptPower), ExposureMin, ExposureMax);
+            // Zwischensequenzen (vorgegebene Tageszeit) setzen ihr Licht selbst und sollen dunkel bleiben dürfen
+            float max = I != null && I.ForcePhase >= 0f ? CinematicExposureMax : ExposureMax;
+            return Mathf.Clamp(KeyExposure * Mathf.Pow(KeyLight / l, AdaptPower), ExposureMin, max);
         }
 
         /// <summary>Faktor auf die Nebeldichte je Planet (Ferne bleibt als Silhouette erkennbar).</summary>
-        public const float FogDensityScale = 0.7f;
+        public const float FogDensityScale = 0.52f;
 
         public static readonly LookInfo DefaultLook = new LookInfo();
         /// <summary>Aktueller Bildlook (für PostFX).</summary>
@@ -190,7 +186,7 @@ namespace RePlanet
                 P1 = Body(new Vector3(0.55f, 0.16f, 0.76f), 11f, 0x9AA4B8, 0x5A6478, 0xFFC8A0, 0.1f, 6.2f, 1.1f),
                 P2 = Body(new Vector3(0.22f, 0.26f, 0.93f), 6.5f, 0xB8A898, 0x786858, 0xFFB890, 0.2f, 9.4f, 0.9f),
                 SunAzimuth = 20f, Aurora = 1f, CloudDensity = 3.8f, FogDay = 0.009f, FogStorm = 0.04f,
-                GradeShadow = Mats.C(0x3A5AA0), GradeHighlight = Mats.C(0xFFE8D8), Saturation = 1.04f, Bank = 0.7f, Fill = Mats.C(0x94B0D8) } },
+                GradeShadow = Mats.C(0x3A5AA0), GradeHighlight = Mats.C(0xFFE8D8), Saturation = 1.04f, Bank = 0.7f, Fill = Mats.C(0xA6BAD2) } },
         };
 
         void Awake()
@@ -317,7 +313,7 @@ namespace RePlanet
             Darkness = dark;
             // Sonnenstand: Aufgang 0,25 – Mittag 0,5 – Untergang 0,75
             float elev = Mathf.Sin((phase - 0.25f) * Mathf.PI * 2f);
-            float duskAmt = Mathf.Clamp01(1f - Mathf.Abs(elev) * 3.2f);
+            float duskAmt = Mathf.Clamp01(1f - Mathf.Abs(elev) * 2.3f); // goldene Stunde: beginnt deutlich vor Sonnenuntergang
             var pal = Lerp(ps.Day, ps.Dusk, duskAmt);
             pal = Lerp(pal, ps.Night, dark);
             pal = Lerp(pal, ps.Storm, stormBlend * (1f - dark * 0.6f));
@@ -423,7 +419,7 @@ namespace RePlanet
             // Nebel: Farbe = Horizontdunst, damit Landschaft und Himmel verschmelzen
             float view = GameApp.I != null ? GameApp.I.Settings.ViewDistance : 1f;
             float fogDensity = Mathf.Lerp(ps.FogDay, ps.FogStorm, stormBlend) * FogDensityScale / Mathf.Max(0.5f, view);
-            float duskTame = DuskTame * Mathf.Clamp01(1f - Mathf.Abs(SunElevation) * 3.2f) * (1f - dark);
+            float duskTame = DuskTame * Mathf.Clamp01(1f - Mathf.Abs(SunElevation) * 2.3f) * (1f - dark);
             var fogColor = Tame(Color.Lerp(pal.Fog, pal.Haze, 0.35f), duskTame * 0.7f);
             if (Underwater)
             {
@@ -435,12 +431,12 @@ namespace RePlanet
             // Umgebungslicht aus dem Himmel: Zenit (mit Wolkenlicht aufgehellt) von oben, Horizontdunst von der Seite,
             // Boden + warmes Sonnen-Rückstrahlen von unten – farbige Schatten statt grauer
             float day = 1f - dark;
-            var nightFloor = new Color(0.17f, 0.2f, 0.28f) * dark;
+            var nightFloor = new Color(0.31f, 0.36f, 0.46f) * (planet == "nivalis" ? dark * 0.7f : dark); // Schnee wirft das Licht selbst zurück
             // Schattenseiten: kühles Himmelslicht (Fill) statt Horizontfarbe – sonst sind Sonne, Schatten, Nebel und Boden dieselbe Farbe
             float clearDay = day * (1f - stormBlend);
             var fill = Color.Lerp(Tame(Color.Lerp(pal.Horizon, pal.Haze, 0.3f), duskTame), ps.Fill, clearDay * (0.75f - duskAmt * 0.35f));
-            RenderSettings.ambientSkyColor = Max(Color.Lerp(Color.Lerp(pal.Zenith, pal.CloudLight, 0.3f), ps.Fill, clearDay * 0.6f) * Mathf.Lerp(0.95f, 0.8f, dark), nightFloor) * bright + Color.white * lightning * 0.5f;
-            RenderSettings.ambientEquatorColor = Max(fill * Mathf.Lerp(0.72f, 0.55f, dark), nightFloor * 0.85f) * bright;
+            RenderSettings.ambientSkyColor = Max(Color.Lerp(Tame(Color.Lerp(pal.Zenith, pal.CloudLight, 0.3f), 0.25f), ps.Fill, clearDay * 0.65f) * Mathf.Lerp(0.95f, 0.8f, dark), nightFloor) * bright + Color.white * lightning * 0.5f;
+            RenderSettings.ambientEquatorColor = Max(fill * Mathf.Lerp(0.72f, 0.55f, dark), nightFloor) * bright;
             RenderSettings.ambientGroundColor = (pal.Ground * 0.6f + Tame(pal.Sun, 0.3f) * 0.2f * clearDay) * bright; // Boden wirft warmes Sonnenlicht zurück
             if (cam != null)
             {
@@ -477,7 +473,8 @@ namespace RePlanet
             L.SkyCube = probe != null ? probe.texture : null;
             // Die Echtzeit-Sonde füllt ihre Würfelseiten über mehrere Bilder – vorher nicht als Nebelfarbe nutzen
             float probeAge = Time.unscaledTime - probeStart;
-            L.FogSky = Underwater ? 0f : 0.85f * Mathf.Clamp01((probeAge - 0.5f) * 2f);
+            // Zwischensequenzen geben ihre Nebelfarbe vor → Himmelsfarbe dort nur als Anklang
+            L.FogSky = Underwater ? 0f : (ForcePhase >= 0f ? 0.25f : 0.85f) * Mathf.Clamp01((probeAge - 0.5f) * 2f);
             L.FogFalloff = Underwater ? 0f : 0.035f;
             L.FogBase = fogBase;
             L.FogLinear = Underwater ? 0.8f : 0.35f + stormBlend * 0.6f;
@@ -493,14 +490,14 @@ namespace RePlanet
             L.ShadowTint = Color.Lerp(ps.GradeShadow, Color.Lerp(pal.Zenith, new Color(0.35f, 0.25f, 0.6f), 0.5f), dark * 0.6f);
             L.HighlightTint = Color.Lerp(ps.GradeHighlight, Tame(pal.Sun, DuskTame), duskAmt * 0.25f); // Lichter nur leicht in Sonnenfarbe
             L.VignetteColor = Color.Lerp(new Color(0.2f, 0.18f, 0.26f), ps.GradeShadow * 0.5f, 0.5f);
-            L.Vignette = 0.35f;
+            L.Vignette = Mathf.Lerp(0.32f, 0.15f, dark); // nachts bleibt der Vordergrund lesbar
             // Bloom nur für wirklich Helles (Sonne, Lampen, Leuchtschilder) – nicht für sonnige Wände
             L.Bloom = Mathf.Lerp(0.12f, 0.3f, Mathf.Max(duskAmt * 0.6f, dark));
             L.BloomThreshold = Mathf.Lerp(1.1f, 0.8f, dark);
-            L.Outline = 0.6f;
+            L.Outline = 0.42f; // feiner: Struktur kommt jetzt aus den Oberflächen
             L.OutlineFadeStart = 35f; L.OutlineFadeEnd = 140f;
             L.OutlineColor = Color.Lerp(new Color(0.2f, 0.19f, 0.26f), ps.GradeShadow * 0.35f, 0.3f);
-            L.AO = Underwater ? 0.5f : 1.15f;
+            L.AO = Underwater ? 1.4f : 3.4f;
             if (dark > 0.3f) L.HighlightTint = Color.Lerp(L.HighlightTint, new Color(1f, 0.82f, 0.6f), dark * 0.5f);
             L.ShaftStrength = elev > -0.02f && !Underwater ? (0.3f + duskAmt * 0.45f) * (1f - stormBlend * 0.85f) * (1f - dark) : 0f;
             L.ShaftThreshold = Mathf.Lerp(0.55f, 0.35f, duskAmt);

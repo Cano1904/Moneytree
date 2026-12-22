@@ -200,7 +200,7 @@ Shader "RePlanet/Terrain"
                 asph = lerp(asph, asph * 0.78, smoothstep(0.66, 0.7, patchN));
                 asph *= 1.0 - crack * 0.6;
                 asph = lerp(asph, asph * 0.7 + float3(0.02, 0.018, 0.015), gutter * 0.6);
-                asph = lerp(asph, base, 0.18); // Schmutz/Verschmutzungsgrad aus der Geländetextur
+                asph *= lerp(0.94, 1.04, mid); // (die gemalte Textur hat hier unscharfe Markierungen – nicht einmischen)
                 // Markierungen (abgenutzt), an Kreuzungen ausgesetzt, dort Zebrastreifen
                 // Abrieb: feine Ausbrüche, stellenweise stärker (vorher grob zerfressene Flecken)
                 float wearN = tex2D(_NoiseTex, wp.xz * 0.9 + 0.9).a * 0.65 + tex2D(_NoiseTex, wp.xz * 0.09 + 0.4).g * 0.35;
@@ -268,7 +268,7 @@ Shader "RePlanet/Terrain"
                 float2 sf = abs(frac(suv) - 0.5);
                 float sJoint = 1.0 - smoothstep(0.5 - aaB / 3.0 - 0.006, 0.5 - 0.004, max(sf.x, sf.y));
                 float slabV = lerp(0.93, 1.05, frac(sin(dot(floor(suv), float2(41.3, 17.9))) * 4375.85));
-                float3 conc = lerp(float3(0.6, 0.59, 0.56), base, 0.35) * slabV * lerp(0.9, 1.04, tex2D(_NoiseTex, wp.xz * 0.4).b);
+                float3 conc = float3(0.52, 0.51, 0.49) * lerp(float3(1, 1, 1), _TintA.rgb / max(LumT(_TintA.rgb), 0.01), 0.12) * slabV * lerp(0.9, 1.04, tex2D(_NoiseTex, wp.xz * 0.4).b);
                 conc = lerp(conc * 0.72, conc, sJoint);
                 // Ölflecken und Reifenabrieb, dezent
                 conc *= lerp(1.0, 0.82, smoothstep(0.72, 0.8, tex2D(_NoiseTex, wp.xz * 0.07 + 0.31).g));

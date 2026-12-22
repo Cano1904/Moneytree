@@ -85,6 +85,23 @@ public static partial class Checks
         int bad = wl.Validate(probs);
         if (bad > 0) Fail($"Tiere: {bad} Verstöße, z. B. {string.Join(" | ", probs)}");
         Info($"  Zeit je Update (Prüfumgebung): Tiere {TimeUpdate(wl):0.00} ms, Stadt {TimeUpdate(city):0.00} ms, Spuren {TimeUpdate(marks):0.00} ms, Wind {TimeUpdate(wind):0.00} ms, Pflanzen {TimeUpdate(Object.FindObjectOfType<FloraRenderer>(), 20):0.00} ms");
+        var grass = Object.FindObjectOfType<GrassField>();
+        if (grass != null)
+        {
+            Run(1.5f); // Rasterzellen füllen sich über mehrere Bilder
+            Info($"  Wiese {planet}: {grass.Count} Büschel, {TimeUpdate(grass, 20):0.00} ms je Update");
+            var fr = typeof(GrassField).GetField("refresh", BF); var fc = (System.Collections.IDictionary)typeof(GrassField).GetField("cells", BF).GetValue(grass);
+            if (grass.Count > 0)
+            {
+                int q0 = app.Settings.Quality; double worst = 0, again = 0;
+                app.Settings.Quality = 3; fc.Clear();
+                for (int i = 0; i < 60; i++) worst = Math.Max(worst, TimeUpdate(grass, 1)); // leeres Raster füllt sich über mehrere Bilder
+                for (int k = 0; k < 4; k++) { fr.SetValue(grass, -1f); for (int i = 0; i < 20; i++) again = Math.Max(again, TimeUpdate(grass, 1)); }
+                Info($"  Wiese {planet} (Ultra, {grass.Count} Büschel): Aufbau höchstens {worst:0.00} ms in einem Bild, Auffrischen höchstens {again:0.00} ms in einem Bild");
+                app.Settings.Quality = q0;
+            }
+            if (planet != "terra" && planet != "pelagia" && grass.Count > 0) Fail("Gras auf " + planet);
+        }
 
         // Tiere fliehen vor MIKO: auf das nächste Bodentier zufahren
         {

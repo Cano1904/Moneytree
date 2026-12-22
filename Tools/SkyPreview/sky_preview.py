@@ -242,7 +242,8 @@ def lum(c): return c[..., 0] * 0.2126 + c[..., 1] * 0.7152 + c[..., 2] * 0.0722
 
 def post_grade(col, P, pal, dark, dusk, storm):
     """Farbkorrektur wie Resources/RePlanetPostFX.shader (Pass Zusammensetzen) mit den Werten aus Atmosphere.UpdateLook
-    (ohne Bloom, Sonnenstrahlen, Korn – nur Belichtung, Kontrast, ACES, Split-Toning, Sättigung/Vibrance, Vignette)."""
+    (ohne Bloom, Sonnenstrahlen, Korn – nur Belichtung, Kontrast, ACES, Split-Toning, Sättigung/Vibrance, Vignette).
+    Achtung: Das Spiel benutzt inzwischen AgX statt ACES. Verbindliche Bilder liefert Tools/GpuPreview (echte Shader)."""
     # Belichtung wie Atmosphere.AutoExposureFor (Näherung: Tag 0,48, Sturm heller angepasst, Nacht 1,35) mal
     # Himmelsbelichtung (Atmosphere.SkyExposureDay 1,3 am Tag → 1,0 nachts)
     auto = min(0.48 * (1 + 0.6 * storm), 1.35)

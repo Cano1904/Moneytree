@@ -190,7 +190,7 @@ Shader "RePlanet/Sky"
                 float ang = acos(dd);
                 // Leuchtender Saum außerhalb der Scheibe
                 float outer = saturate(1.0 - (ang - radius) / (radius * 0.35));
-                if (ang > radius) col += rim.rgb * outer * outer * 0.45 * prm.w * vis;
+                if (ang > radius) col += rim.rgb * outer * outer * 0.45 * prm.w * vis * (1.0 - saturate(dot(col, float3(0.2126, 0.7152, 0.0722)) * 2.5) * 0.9);
                 if (ang > radius) return;
 
                 float3 upv = abs(pdir.y) < 0.98 ? float3(0, 1, 0) : float3(1, 0, 0);
@@ -216,7 +216,12 @@ Shader "RePlanet/Sky"
                 lit += rim.rgb * limb * prm.w * (0.35 + light * 0.9);
                 // Sichtbarkeit am Tag durch den Himmel hindurch (Streulicht)
                 float edge = smoothstep(1.0, 0.96, sqrt(r2));
-                float3 mixed = lit + col * (1.0 - vis) * 0.9;
+                // Am Tag liegt der helle Himmel VOR dem Himmelskörper: nur sein Licht kommt dazu (wie der Mond am Nachmittag),
+                // nachts verdeckt er die Sterne
+                float skyL = dot(col, float3(0.2126, 0.7152, 0.0722));
+                float veil = saturate(skyL * 3.0);
+                float3 dayMix = col * (1.0 - 0.06 * light) + lit * 0.42;
+                float3 mixed = lerp(lit + col * (1.0 - vis) * 0.9, dayMix, veil);
                 col = lerp(col, mixed, edge * saturate(vis + 0.25));
             }
 
@@ -229,7 +234,7 @@ Shader "RePlanet/Sky"
 
                 // Grundverlauf
                 float up = saturate(h);
-                float3 col = lerp(_HorizonColor.rgb, _ZenithColor.rgb, pow(up, 0.38));
+                float3 col = lerp(_HorizonColor.rgb, _ZenithColor.rgb, pow(up, 0.45));
                 if (h < 0.0) col = lerp(_HorizonColor.rgb, _GroundColor.rgb, saturate(-h * 5.0));
                 // Streulicht: der Himmel wird zur Sonne hin heller und wärmer (breiter Mie-Hof, am Horizont stärker)
                 float sdot = dot(d, sunDir);
@@ -299,6 +304,7 @@ Shader "RePlanet/Sky"
                     float c;
                     if (_Detail > 0.5) c = cloudField(p); else c = cloudFieldLow(p);
                     float cover = saturate(_CloudCover);
+                    if (_Detail > 0.5) c -= (noise3(p * 7.3 + c * 2.0) * 0.6 + noise3(p * 15.1) * 0.4 - 0.5) * 0.13; // ausgefranste Ränder
                     // Schwelle mit weicher, aber schmaler Kante: Haufenwolken statt Schleier; bei voller Bedeckung geschlossen
                     float thr = lerp(0.8, 0.22, cover);
                     float soft = 0.55 / max(_CloudDensity, 0.5);

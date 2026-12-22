@@ -2,7 +2,8 @@
 // Pässe: 0 Bloom-Vorfilter (mit Luftperspektive), 1 Bloom-Verkleinern (Dual-Filter), 2 Bloom-Vergrößern (Zelt + Stufe),
 //        3 Sonnenstrahlen-Maske, 4 Sonnenstrahlen-Radialunschärfe, 5 Zusammensetzen (Umgebungsverdeckung, Konturen, Nebel,
 //        Bloom, Strahlen, Belichtung, AgX-Tonemapping mit Kontrast, Split-Toning, Sättigung/Vibrance, Vignette, Korn,
-//        chromatische Aberration, Wolkenschatten), 6 Umgebungsverdeckung (SSAO-Näherung, halbe Auflösung).
+//        chromatische Aberration, Wolkenschatten), 6 Umgebungsverdeckung (SSAO-Näherung, halbe Auflösung),
+//        7 Filter dafür (tiefenbewusst, zweimal).
 // Koordinaten: „uv“ = Quelltextur, „uvd“ = Bildschirm/Tiefe (auf D3D mit Kantenglättung ist die Quelle gespiegelt).
 // Alle HDR-Eingaben werden begrenzt (NaN → 0, Unendlich → 64), damit ein fehlerhaftes Material nie das ganze Bild
 // über den Bloom überstrahlt.
@@ -48,7 +49,7 @@ Shader "Hidden/RePlanet/PostFX"
     float4 _EdgeParams;                       // x Stärke (0 = aus), y Pixelschritt, z Ausblenden ab (m), w ausgeblendet bei (m)
     float4 _EdgeColor;                        // rgb Tönung der Linien
     float4 _AOParams;                         // x Radius (m), y Stärke, z Abtastungen, w Reichweite (m)
-    float4 _AOParams2;                        // x an (0/1)
+    float4 _AOParams2;                        // x an (0/1), zw Filterrichtung (Texel)
     // Wolkenschatten (global gesetzt von Runtime/Render/WindLook.cs; nicht gesetzt = Stärke 0 = aus)
     sampler2D _RP_CloudShadowTex;
     float4 _RP_CloudShadow;                   // x Kachel-Skalierung (1/m), y Stärke, z Bedeckungsschwelle, w Weichheit
@@ -290,7 +291,8 @@ Shader "Hidden/RePlanet/PostFX"
         for (float k = 0.0; k < n; k += 1.0)
         {
             float a = rot + k * 2.3999632;
-            float s = sqrt((k + 0.5) / n);
+            // jeder zweite Punkt eng am Pixel (Fugen, Kanten), die übrigen weit (Hausecken, unter Fahrzeugen)
+            float s = sqrt((k + 0.5) / n) * (frac(k * 0.5) > 0.25 ? 0.35 : 1.0);
             float2 uv2 = i.uvd + float2(cos(a), sin(a)) * rUV * s;
             float e2 = EyeDepthAt(uv2);
             float3 v = ViewPos(uv2, e2) - P;
@@ -302,6 +304,32 @@ Shader "Hidden/RePlanet/PostFX"
         float ao = saturate(1.0 - occ * _AOParams.y);
         // mit der Entfernung ausblenden
         ao = lerp(ao, 1.0, smoothstep(_AOParams.w * 0.6, _AOParams.w, eye));
+        return float4(ao, ao, ao, 1.0);
+    }
+
+    // Filter für die Verdeckung (waagerecht, dann senkrecht): glättet das Abtastrauschen, ohne über Kanten zu laufen –
+    // Nachbarn zählen nur, wenn sie auf derselben Fläche liegen (Abstand zur Tangentialebene des Pixels).
+    float4 fragAOBlur(v2f i) : SV_Target
+    {
+        float raw = SAMPLE_DEPTH_TEXTURE(_CameraDepthTexture, i.uvd);
+        float c0 = tex2D(_MainTex, i.uv).r;
+        if (Linear01Depth(raw) > 0.999) return 1.0;
+        float eye = LinearEyeDepth(raw);
+        float3 P = ViewPos(i.uvd, eye);
+        float3 N = ViewNormal(i.uvd);
+        float sum = c0, w = 1.0;
+        [loop]
+        for (float k = -4.0; k <= 4.0; k += 1.0)
+        {
+            if (abs(k) < 0.5) continue;
+            float2 o = _AOParams2.zw * k;
+            float3 Q = ViewPos(i.uvd + o, EyeDepthAt(i.uvd + o));
+            float pd = abs(dot(Q - P, N)) / max(eye * 0.012, 0.01);
+            float wk = exp(-k * k * 0.09) * saturate(1.0 - pd);
+            sum += tex2Dlod(_MainTex, float4(i.uv + o, 0.0, 0.0)).r * wk;
+            w += wk;
+        }
+        float ao = sum / w;
         return float4(ao, ao, ao, 1.0);
     }
 
@@ -366,7 +394,8 @@ Shader "Hidden/RePlanet/PostFX"
                     float2 h = _AOTex_TexelSize.xy * 0.5;
                     float ao = (tex2Dlod(_AOTex, float4(i.uv + float2(-h.x, -h.y), 0.0, 0.0)).r + tex2Dlod(_AOTex, float4(i.uv + float2(h.x, -h.y), 0.0, 0.0)).r +
                                 tex2Dlod(_AOTex, float4(i.uv + float2(-h.x, h.y), 0.0, 0.0)).r + tex2Dlod(_AOTex, float4(i.uv + float2(h.x, h.y), 0.0, 0.0)).r) * 0.25;
-                    col *= ao;
+                    // farbige Verdeckung: dunkle Winkel leicht in Schattenfarbe statt in neutralem Schwarz
+                    col *= lerp(0.25 * _ShadowTint.rgb / max(Lum(_ShadowTint.rgb), 0.05) * ao + 0.75 * ao, float3(1, 1, 1), ao);
                 }
                 if (_EdgeParams.x > 0.001)
                 {
@@ -468,6 +497,14 @@ Shader "Hidden/RePlanet/PostFX"
             CGPROGRAM
             #pragma vertex vert
             #pragma fragment fragAO
+            #pragma target 3.0
+            ENDCG
+        }
+        Pass // 7 Filter für die Umgebungsverdeckung
+        {
+            CGPROGRAM
+            #pragma vertex vert
+            #pragma fragment fragAOBlur
             #pragma target 3.0
             ENDCG
         }

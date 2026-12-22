@@ -7,13 +7,12 @@ namespace RePlanet
     /// Eigene Nachbearbeitung für die Built-in Render Pipeline (ohne Pakete) an der Hauptkamera:
     /// Luftperspektive (Höhennebel in Himmelsfarbe über die Tiefentextur), Umgebungsverdeckung (SSAO-Näherung),
     /// Konturlinien (Tiefe + Normalen), Bloom (Dual-Filter-Kette mit weichem Schwellwert), Sonnenstrahlen (Radialunschärfe
-    /// vom Sonnenpunkt), Belichtung, Kontrast, ACES-Tonemapping, Split-Toning je Planet, Sättigung/Vibrance, Vignette,
+    /// vom Sonnenpunkt), Belichtung, AgX-Tonemapping mit Kontrast, Split-Toning je Planet, Sättigung/Vibrance, Vignette,
     /// Filmkorn und (nur Ultra, sehr schwach) chromatische Aberration.
     /// Qualität 0 = aus (Unity-Nebel wie bisher), 1 = Grundstufe mit Konturen aus der Tiefe, 2 = zusätzlich Normalen-
-    /// Konturen (DepthNormals), Umgebungsverdeckung (6 Abtastungen, halbe Auflösung), Sonnenstrahlen und leichtes Korn,
-    /// 3 = alles (Verdeckung mit 10 Abtastungen).
-    /// Belichtung (Kalibrierung siehe <see cref="Atmosphere"/>): ein Albedo-0,5-Grau in der Sonne landet nach ACES bei
-    /// etwa 0,4 (linear), im Schatten bei 0,13 – Bildmittel um 0,18; ein weißes Teil in voller Sonne bei 0,7 (kein Clipping).
+    /// Konturen (DepthNormals), Umgebungsverdeckung (8 Abtastungen, halbe Auflösung, gefiltert), Sonnenstrahlen und leichtes Korn,
+    /// 3 = alles (Verdeckung mit 14 Abtastungen).
+    /// Belichtung: Kalibrierung siehe <see cref="Atmosphere"/> (AutoExposureFor).
     /// Schlägt irgendetwas fehl, wird das Bild unverändert durchgereicht – nie ein schwarzer Bildschirm.
     /// </summary>
     [RequireComponent(typeof(Camera))]
@@ -52,7 +51,7 @@ namespace RePlanet
             idViewInfo = Shader.PropertyToID("_ViewInfo"), idEdgeParams = Shader.PropertyToID("_EdgeParams"), idEdgeColor = Shader.PropertyToID("_EdgeColor"),
             idAOParams = Shader.PropertyToID("_AOParams"), idAOParams2 = Shader.PropertyToID("_AOParams2"), idAOTex = Shader.PropertyToID("_AOTex");
 
-        const int PassPrefilter = 0, PassDown = 1, PassUp = 2, PassShaftMask = 3, PassShaftBlur = 4, PassComposite = 5, PassAO = 6;
+        const int PassPrefilter = 0, PassDown = 1, PassUp = 2, PassShaftMask = 3, PassShaftBlur = 4, PassComposite = 5, PassAO = 6, PassAOBlur = 7;
         RenderTextureFormat aoFormat = RenderTextureFormat.Default;
 
         void Awake()
@@ -209,13 +208,20 @@ namespace RePlanet
             mat.SetVector(idEdgeParams, new Vector4(edgeStrength, edgeStep, look.OutlineFadeStart, look.OutlineFadeEnd));
             mat.SetColor(idEdgeColor, look.OutlineColor);
             bool aoOn = depthOn && normalsOn && quality >= 2 && look.AO > 0.01f;
-            mat.SetVector(idAOParams, new Vector4(0.7f, look.AO, quality >= 3 ? 10f : 6f, 60f));
+            mat.SetVector(idAOParams, new Vector4(1.3f, look.AO, quality >= 3 ? 14f : 8f, 70f));
             mat.SetVector(idAOParams2, new Vector4(aoOn ? 1f : 0f, 0f, 0f, 0f));
             RenderTexture aoRT = null;
             if (aoOn)
             {
                 aoRT = Get(src.width / 2, src.height / 2, aoFormat);
                 Graphics.Blit(src, aoRT, mat, PassAO);
+                // Rauschen glätten (waagerecht, senkrecht), Kanten bleiben scharf
+                var aoTmp = Get(aoRT.width, aoRT.height, aoFormat);
+                mat.SetVector(idAOParams2, new Vector4(1f, 0f, 1f / aoRT.width, 0f));
+                Graphics.Blit(aoRT, aoTmp, mat, PassAOBlur);
+                mat.SetVector(idAOParams2, new Vector4(1f, 0f, 0f, 1f / aoRT.height));
+                Graphics.Blit(aoTmp, aoRT, mat, PassAOBlur);
+                RenderTexture.ReleaseTemporary(aoTmp);
             }
             mat.SetTexture(idAOTex, aoRT != null ? (Texture)aoRT : Texture2D.whiteTexture);
 
