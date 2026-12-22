@@ -20,7 +20,7 @@ export function verifyPassword(pw, stored) {
   return crypto.timingSafeEqual(h, Buffer.from(hash, 'hex'));
 }
 export const checkPassword = (pw) => { if (String(pw || '').length < 8) throw bad('Passwort muss mindestens 8 Zeichen haben'); };
-export const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, role: u.role, role_label: ROLES[u.role] || u.role, phone: u.phone };
+export const publicUser = (u) => u && { id: u.id, name: u.name, email: u.email, role: u.role, role_label: u.role === 'kunde' ? 'Kunde' : ROLES[u.role] || u.role, phone: u.phone, company: u.company || undefined };
 
 function cookies(req) {
   return Object.fromEntries((req.get('cookie') || '').split(';').map((c) => c.trim().split('=')).filter((p) => p[0]).map(([k, ...v]) => [k, decodeURIComponent(v.join('='))]));
@@ -51,6 +51,11 @@ export function requireAuth(req, _res, next) {
   if (!req.user) return next(new HttpError(401, 'Bitte anmelden'));
   next();
 }
+/** Arbeitsbereich des Händlers: Kundenkonten haben hier nie Zugriff. */
+export function requireStaff(req, _res, next) {
+  if (!ROLES[req.user?.role]) return next(new HttpError(403, 'Kein Zugriff'));
+  next();
+}
 export function requireAdmin(req, _res, next) {
   if (req.user?.role !== 'admin') return next(new HttpError(403, 'Nur für Administratoren'));
   next();
@@ -61,12 +66,18 @@ const fails = new Map();
 const locked = (key) => { const f = fails.get(key); if (f && Date.now() >= f.until) fails.delete(key); return Boolean(fails.get(key)?.count >= 5); };
 const fail = (email) => { const f = fails.get(email) || { count: 0 }; f.count++; f.until = Date.now() + 5 * 60e3; fails.set(email, f); };
 
-const hasAccounts = () => Boolean(get('SELECT id FROM users WHERE password_hash IS NOT NULL LIMIT 1'));
+// Zähler je Stunde (neue Kundenkonten je Internetanschluss)
+const hits = new Map();
+const tooMany = (key, max) => { const h = hits.get(key); if (h && Date.now() >= h.until) hits.delete(key); return (hits.get(key)?.n || 0) >= max; };
+const count = (key) => { const h = hits.get(key) || { n: 0, until: Date.now() + 3600e3 }; h.n++; hits.set(key, h); };
+
+// Nur Mitarbeiter zählen: Ein Kundenkonto darf nie dazu führen, dass jemand Administrator wird (oder nicht mehr werden kann)
+const hasAccounts = () => Boolean(get("SELECT id FROM users WHERE password_hash IS NOT NULL AND role != 'kunde' LIMIT 1"));
 
 export const authRouter = Router();
 
 authRouter.get('/auth/status', (req, res) => {
-  res.json({ user: publicUser(req.user) || null, firstUser: !hasAccounts(), company: getSettings().company_name });
+  res.json({ user: publicUser(req.user) || null, firstUser: !hasAccounts(), company: getSettings().company_name, portal: Boolean(getSettings().portal_enabled) });
 });
 
 authRouter.post('/auth/register', (req, res) => {
@@ -88,6 +99,34 @@ authRouter.post('/auth/register', (req, res) => {
   const id = insert('users', { name: String(name).trim(), email: mail, role: r, password_hash: hashPassword(password), active: 1 });
   const user = get('SELECT * FROM users WHERE id = ?', id);
   audit({ userId: id, entity: 'user', entityId: id, action: 'registriert', details: { role: r } });
+  startSession(req, res, user);
+  res.json({ user: publicUser(user) });
+});
+
+/** Einladung des Händlers: zeigt, für welche Firma das Kundenkonto angelegt wird. */
+authRouter.get('/auth/invite/:code', (req, res) => {
+  const c = get('SELECT name, contact, email, phone FROM customers WHERE portal_invite = ? AND portal_user_id IS NULL', req.params.code);
+  if (!c) throw new HttpError(404, 'Diese Einladung ist nicht mehr gültig. Sie können sich trotzdem kostenlos registrieren.');
+  res.json(c);
+});
+
+/** Kundenkonto: ohne Firmen-Zugangscode, dafür ohne jeden Zugriff auf den Arbeitsbereich des Händlers. */
+authRouter.post('/auth/register-customer', (req, res) => {
+  const { name, company, email, phone, password, invite } = req.body || {};
+  if (!getSettings().portal_enabled || !hasAccounts()) throw new HttpError(403, 'Die Registrierung für Kunden ist derzeit nicht möglich');
+  const mail = String(email || '').trim().toLowerCase();
+  if (!String(name || '').trim()) throw bad('Bitte Namen angeben');
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) throw bad('Bitte gültige E-Mail angeben');
+  checkPassword(password);
+  const key = `kunde:${req.ip}`;
+  if (tooMany(key, 10)) throw new HttpError(429, 'Zu viele neue Konten – bitte später erneut versuchen');
+  if (get('SELECT id FROM users WHERE lower(email) = ?', mail)) throw bad('Für diese E-Mail gibt es bereits ein Konto');
+  const cut = (v, n = 150) => (String(v || '').trim().slice(0, n) || null);
+  const id = insert('users', { name: cut(name), company: cut(company), email: mail, phone: cut(phone, 40), role: 'kunde', password_hash: hashPassword(password), active: 1 });
+  if (invite) run('UPDATE customers SET portal_user_id = ?, portal_invite = NULL WHERE portal_invite = ? AND portal_user_id IS NULL', id, String(invite));
+  count(key);
+  audit({ userId: id, entity: 'user', entityId: id, action: 'Kundenkonto registriert' });
+  const user = get('SELECT * FROM users WHERE id = ?', id);
   startSession(req, res, user);
   res.json({ user: publicUser(user) });
 });

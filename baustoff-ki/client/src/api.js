@@ -34,6 +34,7 @@ async function request(method, url, body, { isForm = false, track = method !== '
 }
 
 export const api = {
+  request,
   get: (u) => request('GET', u),
   post: (u, b = {}) => request('POST', u, b),
   put: (u, b) => request('PUT', u, b),

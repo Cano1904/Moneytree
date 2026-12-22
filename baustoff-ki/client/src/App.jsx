@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useState } from 'react';
 import { Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { TEST } from './testversion.js';
 import { api, onAuthRequired, onSaveState } from './api.js';
@@ -23,6 +23,11 @@ import FollowUps from './pages/FollowUps.jsx';
 import Search from './pages/Search.jsx';
 import Settings from './pages/Settings.jsx';
 
+// Kundenbereich und Händlerseite nur bei Bedarf laden
+const PortalApp = lazy(() => import('./portal/PortalApp.jsx'));
+const DealerBid = lazy(() => import('./portal/DealerBid.jsx'));
+const Splash = () => <div className="splash"><img className="brand-mark" src="/icon.svg" alt="" /></div>;
+
 const AppCtx = createContext({});
 export const useApp = () => useContext(AppCtx);
 const ls = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* */ } } };
@@ -39,12 +44,17 @@ function SaveIndicator() {
 /** Anmelde-Schranke: ohne Konto/Sitzung erscheint zuerst Login bzw. Registrierung. */
 export default function App() {
   const [auth, setAuth] = useState(null);
+  const { pathname } = useLocation();
+  const nav = useNavigate();
   const check = useCallback(() => api.get('/auth/status').then(setAuth).catch(() => setAuth({ user: null, firstUser: false })), []);
   useEffect(() => { check(); }, [check]);
   useEffect(() => onAuthRequired(() => setAuth((a) => ({ ...(a || {}), user: null }))), []);
-  if (!auth) return <div className="splash"><img className="brand-mark" src="/icon.svg" alt="" /></div>;
-  if (!auth.user) return <Auth status={auth} onDone={(user) => setAuth({ ...auth, user, firstUser: false })} />;
-  return <Shell user={auth.user} onLogout={async () => { await api.post('/auth/logout').catch(() => {}); setAuth({ ...auth, user: null }); }} />;
+  if (/^\/angebot\/[^/]+$/.test(pathname)) return <Suspense fallback={<Splash />}><Routes><Route path="/angebot/:token" element={<DealerBid />} /></Routes></Suspense>;
+  if (!auth) return <Splash />;
+  if (!auth.user) return <Auth status={auth} onDone={(user) => { if (/^\/(einladung|registrieren)/.test(pathname)) nav('/', { replace: true }); setAuth({ ...auth, user, firstUser: false }); }} />;
+  const logout = async () => { await api.post('/auth/logout').catch(() => {}); nav('/'); setAuth({ ...auth, user: null }); };
+  if (auth.user.role === 'kunde') return <Suspense fallback={<Splash />}><PortalApp user={auth.user} company={auth.company} onLogout={logout} onUser={(user) => setAuth({ ...auth, user })} /></Suspense>;
+  return <Shell user={auth.user} onLogout={logout} />;
 }
 
 // Navigation: wenige Hauptpunkte, Verwandtes als Reiter darunter

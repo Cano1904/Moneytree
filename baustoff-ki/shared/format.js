@@ -69,6 +69,9 @@ export function slug(s) {
   return String(s || '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
+/** Maße/Klassen müssen übereinstimmen: „DN 100“ ist kein Preis für „DN 160“. */
+export const sameSizes = (a, b) => { const n = (t) => (String(t || '').match(/\d+(?:[.,]\d+)?/g) || []).sort().join('|'); return n(a) === n(b); };
+
 /** Ähnlichkeit zweier Texte (Token-Überlappung, 0..1) – für Zuordnung von Angebotszeilen zu LV-Positionen. */
 export function textSimilarity(a, b) {
   const tok = (s) => new Set(slug(s).split(' ').filter((t) => t.length > 1));

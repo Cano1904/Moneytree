@@ -110,7 +110,7 @@ export function insert(table, obj) {
 export function update(table, id, obj, allowed) {
   const keys = Object.keys(obj).filter((k) => obj[k] !== undefined && (!allowed || allowed.includes(k)));
   if (!keys.length) return 0;
-  const touch = ['projects', 'lvs', 'lv_positions', 'supplier_requests', 'plans', 'knowledge'].includes(table) ? ', updated_at = CURRENT_TIMESTAMP' : '';
+  const touch = ['projects', 'lvs', 'lv_positions', 'supplier_requests', 'plans', 'knowledge', 'portal_requests'].includes(table) ? ', updated_at = CURRENT_TIMESTAMP' : '';
   return run(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')}${touch} WHERE id = ?`, ...keys.map((k) => enc(k, obj[k])), id).changes;
 }
 
@@ -122,7 +122,7 @@ export const DEFAULT_SETTINGS = {
   offer_terms: 'Preise zzgl. gesetzlicher MwSt. Lieferung frei Baustelle, sofern nicht anders angegeben. Es gelten unsere AGB.',
   signature: 'Mit freundlichen Grüßen\n\nIhr Verkaufsteam', cover_document_id: null,
   ai_api_key: '', ai_model: 'claude-opus-5-5', ai_effort: 'medium', ai_enabled: true,
-  registration_code: '', show_hochbau: false,
+  registration_code: '', show_hochbau: false, portal_enabled: true,
 };
 export function getSettings() {
   const s = { ...DEFAULT_SETTINGS };
@@ -147,6 +147,35 @@ addColumn('users', 'last_login', 'TEXT');
 addColumn('users', 'phone', 'TEXT');
 addColumn('projects', 'owner_id', 'INTEGER');
 addColumn('lv_positions', 'offer_note', 'TEXT');
+// Kundenportal: Kunden erfassen eigene LVs, schicken sie an Händler und vergleichen die Angebote
+db.exec(`
+CREATE TABLE IF NOT EXISTS portal_requests (
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, site TEXT, note TEXT,
+  deadline TEXT, desired_date TEXT, status TEXT NOT NULL DEFAULT 'entwurf', awarded_bid_id INTEGER,
+  format TEXT, parse_method TEXT, meta TEXT DEFAULT '{}', issues TEXT DEFAULT '[]', file_path TEXT, file_name TEXT, file_mime TEXT,
+  created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, seen_at TEXT);
+CREATE INDEX IF NOT EXISTS ix_preq_user ON portal_requests(user_id);
+CREATE TABLE IF NOT EXISTS portal_positions (
+  id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES portal_requests(id) ON DELETE CASCADE, sort INTEGER DEFAULT 0, oz TEXT, title_path TEXT,
+  short_text TEXT, long_text TEXT, qty REAL, unit TEXT, pos_type TEXT DEFAULT 'N', group_name TEXT, confidence REAL, flags TEXT DEFAULT '[]', layout TEXT);
+CREATE INDEX IF NOT EXISTS ix_ppos_req ON portal_positions(request_id, sort);
+CREATE TABLE IF NOT EXISTS portal_dealers (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, contact TEXT, email TEXT, phone TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS portal_bids (
+  id INTEGER PRIMARY KEY, request_id INTEGER NOT NULL REFERENCES portal_requests(id) ON DELETE CASCADE, dealer_id INTEGER REFERENCES portal_dealers(id) ON DELETE SET NULL,
+  is_house INTEGER DEFAULT 0, name TEXT NOT NULL, email TEXT, phone TEXT, contact TEXT, token TEXT UNIQUE, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'offen', freight REAL, extra_net REAL, delivery_time TEXT, valid_until TEXT, note TEXT, offer_document_id INTEGER,
+  viewed_at TEXT, submitted_at TEXT, customer_seen_msg INTEGER DEFAULT 0, dealer_seen_msg INTEGER DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS ix_pbid_req ON portal_bids(request_id);
+CREATE INDEX IF NOT EXISTS ix_pbid_project ON portal_bids(project_id);
+CREATE TABLE IF NOT EXISTS portal_bid_items (bid_id INTEGER NOT NULL REFERENCES portal_bids(id) ON DELETE CASCADE, position_id INTEGER NOT NULL REFERENCES portal_positions(id) ON DELETE CASCADE, price REAL, qty REAL, note TEXT, PRIMARY KEY (bid_id, position_id));
+CREATE TABLE IF NOT EXISTS portal_messages (id INTEGER PRIMARY KEY, bid_id INTEGER NOT NULL REFERENCES portal_bids(id) ON DELETE CASCADE, sender TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+`);
+addColumn('users', 'company', 'TEXT');
+addColumn('customers', 'portal_user_id', 'INTEGER');
+addColumn('customers', 'portal_invite', 'TEXT');
+addColumn('projects', 'source', 'TEXT');
+addColumn('lv_positions', 'portal_position_id', 'INTEGER');
+addColumn('offers', 'portal_prices', 'TEXT');
 db.exec(`CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, user_agent TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE email IS NOT NULL;`);
 // Alte Platzhalter-Benutzer ohne Passwort können sich nicht anmelden und werden deaktiviert

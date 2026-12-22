@@ -7,7 +7,7 @@ import { fmtNum, fmtQty } from '../../../shared/format.js';
 
 export const certaintyColor = (c) => (c === 'berechnet' ? 'green' : c === 'prüfen' ? 'red' : 'yellow');
 
-export default function CalcForm({ calcId, initial = {}, sourceNote, onAdd }) {
+export default function CalcForm({ calcId, initial = {}, sourceNote, onAdd, addLabel = 'Zur Materialliste' }) {
   const calc = getCalculator(calcId);
   const defaults = useMemo(() => Object.fromEntries(calc.fields.map((f) => [f.key, f.default])), [calc]);
   const [v, setV] = useState({ ...defaults, ...initial });
@@ -37,7 +37,7 @@ export default function CalcForm({ calcId, initial = {}, sourceNote, onAdd }) {
             <ul className="small">{res.steps.map((s) => <li key={s}>{s}</li>)}</ul>
             {res.assumptions.length > 0 && <><div className="muted small">Annahmen:</div><ul className="small">{res.assumptions.map((s) => <li key={s}>{s}</li>)}</ul></>}
           </details>
-          {onAdd && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={() => onAdd(res, v)}><Icon name="plus" /> Zur Materialliste</button></div>}
+          {onAdd && <div className="row" style={{ justifyContent: 'flex-end' }}><button className="btn primary" onClick={() => onAdd(res, v)}><Icon name="plus" /> {addLabel}</button></div>}
         </>
       )}
     </div>

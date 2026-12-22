@@ -39,6 +39,12 @@ export function advanceProject(projectId, status, userId = null) {
   audit({ userId, projectId, entity: 'project', entityId: projectId, action: 'status', details: { from: p.status, to: status, auto: true } });
   return true;
 }
+/** Nächste freie Projektnummer im laufenden Jahr. */
+export function nextProjectNumber() {
+  const year = new Date().getFullYear();
+  const seq = (get('SELECT COUNT(*) n FROM projects WHERE number LIKE ?', `P-${year}-%`).n || 0) + 1;
+  return `P-${year}-${String(seq).padStart(4, '0')}`;
+}
 export const touchProject = (id) => run('UPDATE projects SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', id);
 
 /** Positionen eines LV inkl. Kalkulation, Ampelstatus, Lieferant/Produkt. */

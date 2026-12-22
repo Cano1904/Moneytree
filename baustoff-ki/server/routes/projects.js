@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { all, get, insert, update, run, audit, parseJsonCols, getSettings } from '../db.js';
-import { saveDocument, readDocument, uid, must, bad, sendFile } from '../util.js';
+import { saveDocument, readDocument, uid, must, bad, sendFile, nextProjectNumber } from '../util.js';
 import { mimeFor } from '../services/extract.js';
 import { calcTotals } from '../../shared/pricing.js';
 import { PROJECT_STATUS, PHASES, FINAL_STATUS } from '../../shared/status.js';
@@ -90,10 +90,8 @@ r.post('/projects', (req, res) => {
   if (!customerId && b.customer_name?.trim()) {
     customerId = get('SELECT id FROM customers WHERE name = ?', b.customer_name.trim())?.id || insert('customers', { name: b.customer_name.trim(), contact: b.contact_name, email: b.contact_email, phone: b.contact_phone });
   }
-  const year = new Date().getFullYear();
-  const seq = (get(`SELECT COUNT(*) n FROM projects WHERE number LIKE ?`, `P-${year}-%`).n || 0) + 1;
   const id = insert('projects', {
-    number: b.number || `P-${year}-${String(seq).padStart(4, '0')}`, name: b.name.trim(), customer_id: customerId, contact_name: b.contact_name, contact_email: b.contact_email,
+    number: b.number || nextProjectNumber(), name: b.name.trim(), customer_id: customerId, contact_name: b.contact_name, contact_email: b.contact_email,
     contact_phone: b.contact_phone, site: b.site, mode: b.mode === 'hochbau' ? 'hochbau' : 'galabau', due_date: b.due_date, notes: b.notes, created_by: uid(req), owner_id: b.owner_id || uid(req),
   });
   audit({ userId: uid(req), projectId: id, entity: 'project', entityId: id, action: 'angelegt' });

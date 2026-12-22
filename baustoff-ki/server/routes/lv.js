@@ -9,7 +9,7 @@ import { fillExcel, fillGaeb } from '../services/lvExport.js';
 import { generateLvPdf, overlayOriginal } from '../services/offerPdf.js';
 import { mimeFor } from '../services/extract.js';
 import { rankVariants } from '../../shared/pricing.js';
-import { textSimilarity, slug } from '../../shared/format.js';
+import { textSimilarity, slug, sameSizes } from '../../shared/format.js';
 import { classify } from '../../shared/groups.js';
 
 const r = Router();
@@ -40,7 +40,7 @@ function createLv({ projectId, name, format, parseMethod, parseInfo, sourceDocId
     return lvId;
   });
 }
-export { createLv };
+export { createLv, runChecks };
 
 r.post('/projects/:id/lvs/upload', upload.single('file'), async (req, res) => {
   const project = must(get('SELECT * FROM projects WHERE id = ?', req.params.id), 'Projekt');
@@ -216,8 +216,6 @@ r.get('/lvs/:id/price-hints', (req, res) => {
     return hit && { position_id: p.id, oz: p.oz, short_text: p.short_text, unit: p.unit, price: hit.price, date: hit.date, text: hit.text, supplier_id: hit.supplier_id, supplier_name: hit.supplier_name, project_name: hit.project_name };
   }).filter(Boolean));
 });
-// Maße/Klassen müssen übereinstimmen: „DN 100“ ist kein Preis für „DN 160“
-const sameSizes = (a, b) => { const n = (t) => (t.match(/\d+(?:[.,]\d+)?/g) || []).sort().join('|'); return n(a) === n(b); };
 
 r.post('/lvs/:id/check', (req, res) => {
   must(get('SELECT id FROM lvs WHERE id = ?', req.params.id), 'LV');

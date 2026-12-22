@@ -6,6 +6,7 @@ import { generateCover, generateLvPdf, overlayOriginal, assemble } from '../serv
 import { fillExcel, fillGaeb } from '../services/lvExport.js';
 import { offerMail, buildEml } from '../services/mail.js';
 import { mimeFor } from '../services/extract.js';
+import { portalSnapshot, publishOffer } from '../services/portal.js';
 
 const pos = (n) => `${n} ${n === 1 ? 'Position' : 'Positionen'}`;
 
@@ -70,7 +71,7 @@ r.post('/projects/:id/offers', async (req, res) => {
   if (b.extras?.includes('xlsx') && sum.lv.format === 'excel') extraDocs.push(saveDocument({ buf: await fillExcel({ originalBuf: readDocument(sum.lv.source_document_id).buf, meta: sum.lv.meta, positions: sum.positions, minMargin: sum.minMargin }), filename: `${fileBase}.xlsx`, mime: mimeFor('a.xlsx'), projectId: p.id, category: 'angebot', userId: uid(req) }));
   if (b.extras?.includes('gaeb') && sum.lv.format === 'gaeb-xml') extraDocs.push(saveDocument({ buf: Buffer.from(fillGaeb({ originalXml: readDocument(sum.lv.source_document_id).buf.toString('utf8'), positions: sum.positions, minMargin: sum.minMargin }).xml), filename: `${fileBase}.X84`, mime: 'application/xml', projectId: p.id, category: 'angebot', userId: uid(req) }));
   const mail = offerMail({ project: p, customer: customerOf(p), offer, totals: sum.totals, validUntil, user, settings: s });
-  const id = insert('offers', { project_id: p.id, lv_id: sum.lv.id, version, document_id: docId, number: offer.number, total_net: sum.totals.net, total_gross: sum.totals.gross, margin_pct: sum.totals.margin_pct, parts: { order: log, extraDocs, validUntil }, mail_subject: mail.subject, mail_body: mail.body, created_by: uid(req) });
+  const id = insert('offers', { project_id: p.id, lv_id: sum.lv.id, version, document_id: docId, number: offer.number, total_net: sum.totals.net, total_gross: sum.totals.gross, margin_pct: sum.totals.margin_pct, parts: { order: log, extraDocs, validUntil }, mail_subject: mail.subject, mail_body: mail.body, created_by: uid(req), portal_prices: portalSnapshot(p.id, sum.positions, sum.minMargin) });
   advanceProject(p.id, 'angebot_fertig', uid(req));
   audit({ userId: uid(req), projectId: p.id, entity: 'offer', entityId: id, action: 'Angebot erstellt', details: { number: offer.number, net: sum.totals.net, parts: log } });
   res.json({ id, document_id: docId, number: offer.number, extraDocs });
@@ -100,11 +101,12 @@ r.post('/offers/:id/sent', (req, res) => {
   tx(() => {
     update('offers', o.id, { status: 'versendet', sent_at: new Date().toISOString(), mail_subject: req.body.subject ?? o.mail_subject, mail_body: req.body.body ?? o.mail_body });
     insert('followups', { project_id: o.project_id, offer_id: o.id, due_date: todayIso(days), note: `Nachfassen Angebot ${o.number}` });
-    insert('notes', { project_id: o.project_id, kind: 'mail', text: `Angebot ${o.number} versendet${req.body.to ? ` an ${req.body.to}` : ''}.\nBetreff: ${req.body.subject ?? o.mail_subject}\n\n${req.body.body ?? o.mail_body}`, created_by: uid(req) });
+    insert('notes', { project_id: o.project_id, kind: 'mail', text: `Angebot ${o.number} ${req.body.portal ? 'im Kundenportal freigegeben' : 'versendet'}${req.body.to && !req.body.portal ? ` an ${req.body.to}` : ''}.\nBetreff: ${req.body.subject ?? o.mail_subject}\n\n${req.body.body ?? o.mail_body}`, created_by: uid(req) });
   });
+  const published = publishOffer(o); // im Kundenportal freigeben, falls die Anfrage von dort kam
   advanceProject(o.project_id, 'versendet', uid(req));
-  audit({ userId: uid(req), projectId: o.project_id, entity: 'offer', entityId: o.id, action: 'Angebot versendet', details: { followup_in_days: days } });
-  res.json({ ok: true });
+  audit({ userId: uid(req), projectId: o.project_id, entity: 'offer', entityId: o.id, action: 'Angebot versendet', details: { followup_in_days: days, ...(published ? { kundenportal: true } : {}) } });
+  res.json({ ok: true, published });
 });
 
 // ---------- Wiedervorlagen ----------

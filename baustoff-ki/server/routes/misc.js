@@ -23,7 +23,8 @@ const r = Router();
 r.get('/dashboard', (req, res) => {
   const today = todayIso();
   const statusCounts = Object.fromEntries(all('SELECT status, COUNT(*) n FROM projects GROUP BY status').map((x) => [x.status, x.n]));
-  const active = all(`SELECT p.id, p.name, p.number, p.status, p.status_changed_at, p.updated_at, p.mode, p.due_date, p.owner_id, c.id customer_id, c.name customer_name, COALESCE(p.contact_phone, c.phone) phone,
+  const active = all(`SELECT p.id, p.name, p.number, p.status, p.status_changed_at, p.updated_at, p.mode, p.due_date, p.owner_id, p.source,
+      (SELECT COUNT(*) FROM portal_messages m JOIN portal_bids b ON b.id = m.bid_id WHERE b.project_id = p.id AND m.sender = 'kunde' AND m.id > b.dealer_seen_msg) portal_unread, c.id customer_id, c.name customer_name, COALESCE(p.contact_phone, c.phone) phone,
       (SELECT COUNT(*) FROM supplier_requests r WHERE r.project_id = p.id AND ${WAITING_SQL}) open_requests,
       (SELECT MIN(due_date) FROM followups f WHERE f.project_id = p.id AND f.status = 'offen') followup,
       (SELECT total_net FROM offers o WHERE o.project_id = p.id ORDER BY version DESC LIMIT 1) offer_net,
@@ -152,7 +153,7 @@ r.get('/mobile-info', async (req, res) => {
   res.json({ urls, qr, secure: req.protocol === 'https' });
 });
 
-r.get('/users', (req, res) => res.json(all('SELECT id, name, email, role, active, phone, last_login, created_at FROM users WHERE password_hash IS NOT NULL ORDER BY active DESC, name').map((u) => ({ ...u, role_label: ROLES[u.role] || u.role }))));
+r.get('/users', (req, res) => res.json(all("SELECT id, name, email, role, active, phone, last_login, created_at FROM users WHERE password_hash IS NOT NULL AND role != 'kunde' ORDER BY active DESC, name").map((u) => ({ ...u, role_label: ROLES[u.role] || u.role }))));
 r.post('/users', requireAdmin, (req, res) => {
   const b = req.body;
   if (!b.name?.trim() || !b.email?.trim()) throw bad('Name und E-Mail erforderlich');
@@ -165,6 +166,7 @@ r.post('/users', requireAdmin, (req, res) => {
 r.patch('/users/:id', (req, res) => {
   const self = Number(req.params.id) === req.user.id;
   if (!self && req.user.role !== 'admin') throw bad('Nur Administratoren können andere Benutzer ändern');
+  if (get('SELECT role FROM users WHERE id = ?', req.params.id)?.role === 'kunde') throw bad('Kundenkonten werden unter „Kundenkonten“ verwaltet');
   const b = { ...req.body };
   if (Number(req.params.id) === req.user.id && (b.active === 0 || (b.role && b.role !== 'admin' && req.user.role === 'admin'))) throw bad('Eigenes Admin-Konto kann nicht deaktiviert oder herabgestuft werden');
   if (b.role && !ROLES[b.role]) throw bad('Unbekannte Rolle');
