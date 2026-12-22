@@ -76,7 +76,7 @@ public static class Program
     public static int Main(string[] args)
     {
         // RP_EIGENE_SHADER=1: eigene Shader gelten als unterstützt UND der (standardmäßig abgeschaltete) Oberflächen-Shader ist erlaubt
-        SurfaceLook.ForceDetailShaders = Environment.GetEnvironmentVariable("RP_EIGENE_SHADER") == "1";
+        SurfaceLook.ForceDetailShaders = Environment.GetEnvironmentVariable("RP_EIGENE_SHADER") == "1" && Environment.GetEnvironmentVariable("RP_DETAIL") != "0"; // RP_DETAIL=0: Oberflächen-Shader aus
         // Laufzeitprüfung (Intro, Spiel auf allen Planeten, Abspann): dotnet run -- run [intro|game|ending|all]
         if (args.Length > 0 && args[0] == "run") return Checks.Main(args.Length > 1 ? args[1] : "all");
         // Bilder aus dem laufenden Spiel (alle Figuren, Anlagen, Instanzen): dotnet run -- shots <Ordner> [Filter]

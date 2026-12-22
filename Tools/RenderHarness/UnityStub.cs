@@ -852,7 +852,8 @@ namespace UnityEngine
             if (w <= 0 || h <= 0) throw new UnityException("Texture2D: ungültige Größe " + w + "×" + h);
             W = w; H = h; Px = new Color[w * h];
         }
-        public Texture2D(int w, int h, TextureFormat f, bool mip, bool lin) : this(w, h, f, mip) { }
+        public bool Linear; // Daten- statt Farbtextur (kein sRGB)
+        public Texture2D(int w, int h, TextureFormat f, bool mip, bool lin) : this(w, h, f, mip) { Linear = lin; }
         public Texture2D(int w, int h, TextureFormat f, int mips, bool lin) : this(w, h, f, mips > 1) { }
         static Texture2D white, black;
         public static Texture2D whiteTexture { get { if (white == null) { white = new Texture2D(4, 4); for (int i = 0; i < 16; i++) white.Px[i] = Color.white; } return white; } }
@@ -888,11 +889,12 @@ namespace UnityEngine
         public int maximumLOD;
         static readonly Dictionary<string, int> ids = new Dictionary<string, int>();
         public static int PropertyToID(string n) { if (!ids.TryGetValue(n, out var i)) { i = ids.Count + 1; ids[n] = i; } return i; }
-        public static void SetGlobalFloat(string n, float v) { }
+        public static readonly Dictionary<string, Vector4> GlobalVecs = new Dictionary<string, Vector4>(); public static readonly Dictionary<string, Texture> GlobalTexs = new Dictionary<string, Texture>();
+        public static void SetGlobalFloat(string n, float v) { GlobalVecs[n] = new Vector4(v, 0, 0, 0); }
         public static void SetGlobalFloat(int n, float v) { }
         public static void SetGlobalColor(string n, Color v) { }
-        public static void SetGlobalVector(string n, Vector4 v) { }
-        public static void SetGlobalTexture(string n, Texture t) { }
+        public static void SetGlobalVector(string n, Vector4 v) { GlobalVecs[n] = v; }
+        public static void SetGlobalTexture(string n, Texture t) { GlobalTexs[n] = t; }
         public static void EnableKeyword(string k) { }
         public static void DisableKeyword(string k) { }
     }
@@ -902,7 +904,14 @@ namespace UnityEngine
         public bool enableInstancing; public object mainTexture; public Vector2 mainTextureScale = Vector2.one, mainTextureOffset;
         public MaterialGlobalIlluminationFlags globalIlluminationFlags;
         public Material(Shader s) { shader = s; }
-        public Material(Material m) { if (m is null) throw new ArgumentNullException("Material(Material): Vorlage fehlt"); tpl = m.name; shader = m.shader; color = m.color; emission = m.emission; mainTexture = m.mainTexture; foreach (var kv in m.floats) floats[kv.Key] = kv.Value; foreach (var k in m.keys) keys.Add(k); }
+        public Material(Material m) { if (m is null) throw new ArgumentNullException("Material(Material): Vorlage fehlt"); tpl = m.name; shader = m.shader; color = m.color; emission = m.emission; mainTexture = m.mainTexture; foreach (var kv in m.floats) floats[kv.Key] = kv.Value; foreach (var k in m.keys) keys.Add(k);
+            foreach (var kv in m.vecs) vecs[kv.Key] = kv.Value; foreach (var kv in m.cols) cols[kv.Key] = kv.Value; foreach (var kv in m.texs) texs[kv.Key] = kv.Value; foreach (var kv in m.arrs) arrs[kv.Key] = kv.Value; root = m.root ?? m.name; }
+        // Alle gesetzten Werte (für den Szenen-Export der Shader-Vorschau, Tools/GpuPreview)
+        public string root;
+        public readonly Dictionary<string, Vector4> vecs = new Dictionary<string, Vector4>();
+        public readonly Dictionary<string, Color> cols = new Dictionary<string, Color>();
+        public readonly Dictionary<string, Texture2D> texs = new Dictionary<string, Texture2D>();
+        public readonly Dictionary<string, Vector4[]> arrs = new Dictionary<string, Vector4[]>();
         public readonly Dictionary<string, float> floats = new Dictionary<string, float>();
         public readonly HashSet<string> keys = new HashSet<string>();
         public bool HasProperty(string p) => true;
@@ -919,17 +928,17 @@ namespace UnityEngine
         public void SetFloat(int p, float v) { Nan(v, "#" + p); }
         public void SetInt(string p, int v) { floats[p] = v; }
         public void SetInteger(string p, int v) { floats[p] = v; }
-        public void SetColor(string p, Color c) { Nan(c.r + c.g + c.b + c.a, p); if (p == "_EmissionColor") emission = c; if (p == "_Color") color = c; }
+        public void SetColor(string p, Color c) { Nan(c.r + c.g + c.b + c.a, p); cols[p] = c; if (p == "_EmissionColor") emission = c; if (p == "_Color") color = c; }
         public void SetColor(int p, Color c) { Nan(c.r + c.g + c.b + c.a, "#" + p); }
-        public void SetVector(string p, Vector4 v) { Nan(v.x + v.y + v.z + v.w, p); }
+        public void SetVector(string p, Vector4 v) { Nan(v.x + v.y + v.z + v.w, p); vecs[p] = v; }
         public void SetVector(int p, Vector4 v) { Nan(v.x + v.y + v.z + v.w, "#" + p); }
         public void SetMatrix(string p, Matrix4x4 m) { }
-        public void SetTexture(string p, object t) { if (p == "_MainTex") mainTexture = t; }
+        public void SetTexture(string p, object t) { if (t is Texture2D t2) texs[p] = t2; if (p == "_MainTex") mainTexture = t; }
         public void SetTexture(int p, object t) { }
         public void SetTextureScale(string p, Vector2 s) { }
         public void SetTextureOffset(string p, Vector2 s) { }
         public void SetFloatArray(string p, float[] v) { }
-        public void SetVectorArray(string p, Vector4[] v) { }
+        public void SetVectorArray(string p, Vector4[] v) { arrs[p] = v; }
         public void SetColorArray(string p, Color[] v) { }
         public void EnableKeyword(string k) { keys.Add(k); } public void DisableKeyword(string k) { keys.Remove(k); }
         public void SetOverrideTag(string a, string b) { }

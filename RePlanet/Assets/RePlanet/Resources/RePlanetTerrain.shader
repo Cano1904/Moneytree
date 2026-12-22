@@ -202,7 +202,9 @@ Shader "RePlanet/Terrain"
                 asph = lerp(asph, asph * 0.7 + float3(0.02, 0.018, 0.015), gutter * 0.6);
                 asph = lerp(asph, base, 0.18); // Schmutz/Verschmutzungsgrad aus der Geländetextur
                 // Markierungen (abgenutzt), an Kreuzungen ausgesetzt, dort Zebrastreifen
-                float wear = smoothstep(0.25, 0.55, tex2D(_NoiseTex, wp.xz * 0.37 + 0.9).g);
+                // Abrieb: feine Ausbrüche, stellenweise stärker (vorher grob zerfressene Flecken)
+                float wearN = tex2D(_NoiseTex, wp.xz * 0.9 + 0.9).a * 0.65 + tex2D(_NoiseTex, wp.xz * 0.09 + 0.4).g * 0.35;
+                float wear = smoothstep(0.26, 0.42, wearN) * lerp(0.72, 1.0, agg);
                 float s = abs(bestS);
                 float nearCross = step(minEdge, 5.5);
                 float mark = 0.0;
@@ -234,7 +236,16 @@ Shader "RePlanet/Terrain"
                 roadAlb *= lerp(1.0, lerp(0.93, 1.04, agg), lane * 0.5);
                 float grit = step(0.83, tex2D(_NoiseTex, wp.xz * 2.7 + 0.41).a) * gutter;
                 roadAlb = lerp(roadAlb, base * 0.7, grit * 0.5 * (1.0 - _RoadStyle.w));
-                roadAlb = lerp(roadAlb, float3(0.92, 0.95, 1.0), _RoadStyle.w * smoothstep(0.35, 0.7, fine) * 0.6);
+                if (_RoadStyle.w > 0.5)
+                {
+                    // Schnee: Verwehungen vom Rand und in großen Zungen, dünner Reif dazwischen, freigefahrene Spuren
+                    float edgeN = abs(bestS) / max(bestHW, 0.1);
+                    float drift = tex2D(_NoiseTex, wp.xz * 0.021 + 0.6).r * 0.75 + tex2D(_NoiseTex, wp.xz * 0.11 + 0.2).g * 0.25;
+                    float snow = smoothstep(0.52, 0.72, drift + edgeN * edgeN * 0.35 - lane * 0.12);
+                    snow = max(snow, 0.16 + 0.14 * agg);
+                    roadAlb = lerp(roadAlb, float3(0.86, 0.9, 0.96) * lerp(0.94, 1.02, fine), snow);
+                    roadSmooth = lerp(roadSmooth, 0.3, snow);
+                }
                 // Gehwegplatten (0,6 m) und Bordstein
                 float2 wuv = wp.xz / 0.6;
                 float2 wf = abs(frac(wuv) - 0.5);

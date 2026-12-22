@@ -92,6 +92,7 @@ public static partial class Checks
         World.OnAdded = OnAdded;
         Debug.Quiet = true;
         Graphics.Record = false;
+        PostFX.Running = Environment.GetEnvironmentVariable("RP_EXPORT") == "1";
         Screen.width = 1920; Screen.height = 1080;
         Begin("Start");
         foreach (var lt in new[] { RuntimeInitializeLoadType.BeforeSceneLoad, RuntimeInitializeLoadType.AfterSceneLoad })
@@ -130,6 +131,8 @@ public static partial class Checks
             }
             if (g.S.Players[pid].Sleeping) { g.Apply(pid, new JObj().Set("a", "wake").Set("rid", "w" + s.Name), true); Run(0.3f); }
             SetPhase(g, s.Planet, s.Phase);
+            // Die Tageszeit steckt im Zustand des Clients, der die Verschiebung sonst erst mit dem nächsten Vollabgleich erhielte
+            app.W.Planet(s.Planet).DayOffset = g.S.Planet(s.Planet).DayOffset;
             var miko = new V3(s.Miko.x, WorldGen.Get(s.Planet).GroundAt(s.Miko.x, s.Miko.z), s.Miko.z);
             Teleport(g, pid, miko);
             SetMikoYaw(g, pid, s.MikoYawDeg * Mathf.Deg2Rad);
@@ -189,7 +192,9 @@ public static partial class Checks
                 Info($"Sonne: Richtung {Program.SunDir}, Höhe {Mathf.Asin(Mathf.Clamp(Program.SunDir.normalized.y, -1f, 1f)) * Mathf.Rad2Deg:0.0}°, Schattenweite {QualitySettings.shadowDistance:0} m");
             }
             else Program.ShadowLayout = null;
-            Program.Render(System.IO.Path.Combine(outDir, s.Name + ".ppm"), cam, target, extra, s.Planet);
+            // RP_EXPORT=1: Szene für die Shader-Vorschau (Tools/GpuPreview) statt des einfachen Software-Bilds
+            if (Environment.GetEnvironmentVariable("RP_EXPORT") == "1") SceneExport.Write(System.IO.Path.Combine(outDir, s.Name), cam, target, CameraRig.I.Cam.fieldOfView, Program.scene, extra);
+            else Program.Render(System.IO.Path.Combine(outDir, s.Name + ".ppm"), cam, target, extra, s.Planet);
         }
         CollectWarnings();
         Problems.RemoveAll(p => p.Contains("wird nicht unterstützt – Rückfall auf Standard"));

@@ -1,8 +1,7 @@
 // RE:PLANET – Oberflächen (Built-in, Surface Shader mit Standard-Beleuchtung, Schatten und Nebel).
 // Grundfarbe aus der Farbpalette (UV0, Alpha = Glätte), dazu je Ecke (UV1): x = Oberflächenklasse + Zufallswert je Bauteil,
 // y = Bodennähe (1 am Wandfuß). Daraus entstehen im Objektraum projiziert: Putz mit Wasserflecken, Regenschlieren und
-// Farbklecksen, Beton mit Schalungsfugen, Ziegel im Verband, Wellblech mit Rostläufern, Lack mit Kratzern, Rost und
-// Kantenabrieb, Asphalt mit Körnung und Rissen, Gummi, Holz, Fliesen, Stein. Detail blendet mit der Entfernung aus.
+// abgeplatzten Stellen (Ziegel darunter), Beton mit Schalungsfugen, Ziegel im Verband, Wellblech mit Rostläufern, Lack mit Kratzern, Rost, Asphalt mit Körnung und Rissen, Gummi, Holz, Fliesen, Stein. Detail blendet mit der Entfernung aus.
 // Parameter: Runtime/Render/SurfaceLook.cs.
 // Nur aktiv, wenn die Einstellung „Detail-Shader“ an ist (Standard: aus – dann Standard-Shader mit Palette).
 // Absichtlich OHNE Normalen-Ausgabe (o.Normal/INTERNAL_DATA/Ersatz-Tangenten): Die frühere Relief-Berechnung über
@@ -73,12 +72,6 @@ Shader "RePlanet/Surface"
         // Abstand zur nächsten Gitterlinie (Periode per), in Metern
         float LineDist(float x, float per) { return abs(frac(x / per + 0.5) - 0.5) * per; }
 
-        float3 Hue(float h)
-        {
-            float3 k = saturate(abs(frac(h + float3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0);
-            return k;
-        }
-
         void surf(Input IN, inout SurfaceOutputStandard o)
         {
             half4 pal = tex2D(_MainTex, IN.uv_MainTex) * _Color;
@@ -106,9 +99,7 @@ Shader "RePlanet/Surface"
             half4 dC = tex2D(_DetailTex, uvn * 3.1 + 0.67);
             half4 dS = tex2D(_DetailTex, float2(uvn.x * 0.55, uv.y * 0.045 + rnd * 3.0));
 
-            // Kantenabrieb: starke Normalenkrümmung (Fasen) im Verhältnis zur Pixelgröße
-            float curv = min(length(fwidth(IN.oNrm)) / max(length(fwidth(IN.oPos)), 1e-4), 100.0);
-            float edge = saturate((curv - 6.0) / 18.0) * nearF;
+            float rustAmt = saturate(_Look.y);  // wenig Schmutz (z. B. MIKO) = kaum Rost
 
             float3 alb = pal.rgb * (1.0 + (rnd - 0.5) * 0.1);
             float smooth = _Glossiness * pal.a; // Palette: Alpha = Glätte je Farbe
@@ -129,12 +120,19 @@ Shader "RePlanet/Surface"
                 float stain = smoothstep(0.55, 0.85, dA.a) * 0.22;
                 float streak = smoothstep(0.45, 0.9, dS.r) * wall * (0.12 + 0.2 * (1.0 - low));
                 alb *= (1.0 - stain) * (1.0 - streak);
-                // Farbkleckse/Sprühflecken in Griffhöhe (nur einzelne Bauteile)
-                float2 cell = floor(uv / 3.0);
-                float spray = smoothstep(0.7, 0.78, dB.a) * wall * step(0.55, frac(rnd * 3.7)) * saturate(low * 2.5);
-                float3 sc = lerp(Hue(Hash21(cell + rnd * 7.0)), float3(0.95, 0.95, 0.92), 0.25) * 0.72;
-                alb = lerp(alb, sc, spray * 0.8);
-                h = dC.g * 0.004 + dB.r * 0.003;
+                // abgeplatzter Putz: darunter Ziegel im Verband, mit dunkler Bruchkante (nur an manchen Wänden, eher unten)
+                float chipN = tex2D(_DetailTex, uvn * 0.11 + 0.17).a * 0.7 + dB.a * 0.3 + low * 0.12;
+                float chipT = lerp(0.74, 0.98, frac(rnd * 5.3));
+                float chip = smoothstep(chipT, chipT + 0.02, chipN) * wall;
+                float rim = smoothstep(chipT - 0.035, chipT, chipN) * wall * (1.0 - chip);
+                float prow = floor(uv.y / 0.085);
+                float2 pb = float2(frac(uv.x / 0.25 + 0.5 * fmod(abs(prow), 2.0)), frac(uv.y / 0.085));
+                float pm = min(min(pb.x, 1.0 - pb.x) * 0.25, min(pb.y, 1.0 - pb.y) * 0.085);
+                float pj = (1.0 - smoothstep(0.005, 0.005 + px, pm)) * saturate(1.0 - px / 0.03);
+                float3 under = lerp(float3(0.42, 0.2, 0.13) * lerp(0.8, 1.15, dC.g), float3(0.46, 0.43, 0.39), pj);
+                alb = lerp(alb, under, chip);
+                alb *= 1.0 - rim * 0.3;
+                h = dC.g * 0.004 + dB.r * 0.003 - chip * 0.006;
                 smooth *= 0.7;
             }
             else if (cls < 2.5)             // Beton
@@ -174,7 +172,7 @@ Shader "RePlanet/Surface"
                 float fade = saturate(1.0 - px / 0.05) * wall;
                 float rib = sin(uv.x * 6.2832 / 0.2);
                 float joint = 1.0 - smoothstep(0.01, 0.01 + px * 1.5, LineDist(uv.y, 2.6));
-                float rust = smoothstep(0.5, 0.95, dS.r) * smoothstep(0.35, 0.75, dA.a + low * 0.3);
+                float rust = smoothstep(0.55, 1.0, dS.r) * smoothstep(0.45, 0.85, dA.a + low * 0.3) * rustAmt;
                 alb *= lerp(0.84, 1.08, dA.r) * (1.0 + rib * 0.06 * fade) * (1.0 - joint * 0.35 * fade);
                 alb = lerp(alb, rustCol, rust * 0.75);
                 h = rib * 0.012 * fade - joint * 0.004;
@@ -184,14 +182,14 @@ Shader "RePlanet/Surface"
             else if (cls < 5.5)             // Lack auf Metall: Kratzer, Rostflecken, Kantenabrieb
             {
                 float scratch = (1.0 - dB.b) * nearF;
-                float rust = smoothstep(0.72, 0.9, dA.a + low * 0.35 + edge * 0.15);
+                float rust = smoothstep(0.84, 0.97, dA.a * 0.85 + dB.a * 0.2 + low * 0.2) * rustAmt;
                 float3 bare = float3(0.6, 0.6, 0.6);
                 alb *= lerp(0.9, 1.06, dA.r) * lerp(0.95, 1.03, dC.g);
-                alb = lerp(alb, bare, saturate(scratch * 0.55 + edge * 0.55));
+                alb = lerp(alb, bare, saturate(scratch * 0.35));
                 alb = lerp(alb, rustCol, rust);
-                smooth = lerp(smooth, 0.7, saturate(scratch + edge) * 0.5);
+                smooth = lerp(smooth, 0.7, scratch * 0.4);
                 smooth = lerp(smooth, 0.15, rust);
-                metal = lerp(metal, 0.85, saturate(edge + scratch * 0.5)) * (1.0 - rust);
+                metal = lerp(metal, 0.85, scratch * 0.35) * (1.0 - rust);
                 h = rust * dC.g * 0.004 - scratch * 0.0015;
             }
             else if (cls < 6.5)             // Asphalt / Pflaster

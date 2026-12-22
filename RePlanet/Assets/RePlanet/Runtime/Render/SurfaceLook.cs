@@ -74,6 +74,8 @@ namespace RePlanet
                     m.SetFloat("_Glossiness", gloss);
                     m.SetFloat("_Metallic", metallic);
                     m.SetFloat("_SurfClass", forceClass);
+                    // MIKO ist gebraucht, aber gepflegt: wenig Schmutz und Rost
+                    if (name.StartsWith("MIKO")) m.SetVector("_Look", new Vector4(1f, 0.3f, 1f, 70f));
                     m.enableInstancing = true;
                     return m;
                 }

@@ -295,20 +295,24 @@ Shader "RePlanet/Sky"
                     float2 wdir = normalize(_CloudWind.xz + 0.0001);
                     p.xz += wdir * t * _CloudSpeed;
                     p.y += t * 0.004;
+                    p *= 1.7; // kleinere, klarer gezeichnete Wolken
                     float c;
                     if (_Detail > 0.5) c = cloudField(p); else c = cloudFieldLow(p);
                     float cover = saturate(_CloudCover);
-                    float dens = saturate((c - (1.0 - cover) * 0.85) * _CloudDensity);
+                    // Schwelle mit weicher, aber schmaler Kante: Haufenwolken statt Schleier; bei voller Bedeckung geschlossen
+                    float thr = lerp(0.8, 0.22, cover);
+                    float soft = 0.55 / max(_CloudDensity, 0.5);
+                    float dens = smoothstep(thr, thr + soft, c);
                     dens *= saturate(h * 14.0 + 0.15);
                     float3 toSun = normalize(float3(sunDir.x, 0.0, sunDir.z) + 0.0001);
                     float cs = c;
                     if (_Detail > 0.5) cs = cloudField(p + toSun * 0.35);
-                    float lightAmt = saturate(0.5 + (c - cs) * 4.0);
+                    float lightAmt = saturate(0.55 + (c - cs) * 3.2);
                     float towardSun = pow(saturate(dot(d, sunDir) * 0.5 + 0.5), 3.0);
                     float shade = saturate(c * 1.3 - 0.2);
                     // dicke Wolkenkerne dunkler (Unterseite), dünne Ränder hell – kräftiger Hell-Dunkel-Kontrast wie gemalt
-                    float thick = saturate((c - (1.0 - cover) * 0.85) * _CloudDensity * 0.5);
-                    float3 cc = lerp(_CloudShadow.rgb, _CloudLight.rgb, saturate(lightAmt * 0.8 + shade * 0.25 - thick * 0.35 + 0.15));
+                    float thick = saturate((c - thr) * 2.2);
+                    float3 cc = lerp(_CloudShadow.rgb, _CloudLight.rgb, saturate(lightAmt * 0.95 + shade * 0.15 - thick * 0.45 + 0.12));
                     cc += _SunColor.rgb * towardSun * 0.3 * lightAmt;
                     // Silberrand: dünne Ränder leuchten gegen die Sonne
                     cc += _SunColor.rgb * pow(saturate(1.0 - dens), 2.0) * towardSun * 0.45;

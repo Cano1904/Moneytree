@@ -15,19 +15,11 @@ public static class Harness
 
 namespace RePlanet
 {
-    /// <summary>Ersatz für TerrainLook (eigene Shader) – die Prüfumgebung zählt nur Geometrie.</summary>
-    public static class TerrainLook
-    {
-        public static UnityEngine.Material CreateTerrain(string planet, UnityEngine.Texture2D tex) { return null; }
-        public static UnityEngine.Material CreateWater(string planet, System.Func<UnityEngine.Texture2D> fallbackNormals) { return null; }
-        public static void SetWaterClarity(UnityEngine.Material m, string planet, float q) { }
-        public static void AnimateWater(UnityEngine.Material m, float t) { }
-    }
-
     public class PostFX : MonoBehaviour
     {
         public static PostFX I { get; private set; }
-        public static bool Running => false;
+        /// <summary>Beim Szenen-Export für die Shader-Vorschau an: Himmel und Licht rechnen dann wie mit laufender Nachbearbeitung.</summary>
+        public static bool Running;
         public void Configure(int q, bool calm) { }
     }
 

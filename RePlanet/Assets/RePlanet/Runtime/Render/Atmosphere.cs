@@ -50,9 +50,11 @@ namespace RePlanet
             public float FogDay = 0.008f, FogStorm = 0.03f;
             /// <summary>Farbkorrektur (Split-Toning) der Nachbearbeitung: Tönung der Schatten und der Lichter.</summary>
             public Color GradeShadow = new Color(0.3f, 0.45f, 0.55f), GradeHighlight = new Color(1f, 0.85f, 0.65f);
-            public float Saturation = 1.2f, Contrast = 1.08f;
+            public float Saturation = 1.05f, Contrast = 1.22f;
             /// <summary>Wolkenbank (aufgetürmte Wolken am Horizont): Stärke und Höhe.</summary>
             public float Bank = 0.8f, BankHeight = 1f;
+            /// <summary>Kühles Schattenlicht am Tag (Gegenfarbe zur warmen Sonne): trennt Licht- und Schattenseiten farblich.</summary>
+            public Color Fill = new Color(0.56f, 0.68f, 0.78f);
         }
 
         /// <summary>
@@ -96,7 +98,9 @@ namespace RePlanet
         //   Himmel am Horizont (roh ≈ 0,95 · Himmelsbelichtung 1,3)            = 0,60 → ACES 0,70 (sRGB 0,85)
         // Vorher (Sonne ×1,3, Belichtung 0,85, Kontrast 1,18): 0,74 / 0,34 / 0,93 / 0,82 – Weiß und Dunst liefen ins Clipping.
         /// <summary>Bezugsbelichtung und Bezugslicht (TERRA am Tag) der automatischen Belichtung.</summary>
-        public const float KeyExposure = 0.48f, KeyLight = 1.08f, AdaptPower = 0.75f, ExposureMin = 0.3f, ExposureMax = 1.35f;
+        public const float KeyExposure = 0.78f, KeyLight = 1.35f, AdaptPower = 0.7f, ExposureMin = 0.4f, ExposureMax = 2.6f;
+        /// <summary>Verstärkung der Sonne gegenüber dem Umgebungslicht (Kontrast Licht/Schatten).</summary>
+        public const float SunKey = 1.25f;
         /// <summary>Himmels-Belichtung (Shader-_Exposure) am Tag bei laufender Nachbearbeitung – hält den Himmel neben der Landschaft lesbar.</summary>
         public const float SkyExposureDay = 1.3f;
 
@@ -148,24 +152,24 @@ namespace RePlanet
         {
             // TERRA: goldener Horizont unter türkisem Zenit, großer blasser Mond knapp über dem Horizont
             { "terra", new PlanetSky {
-                Day = Pal(0x1F8FA8, 0xF7C77E, 0xF2D4A0, 0x6B5E4E, 0xFFF0D0, 0x3E6A7A, 0xFFB060, 0x2AA0A8, 0xFFE2A8, 0xD8C49A, 0.34f, 0.12f, 0.42f),
+                Day = Pal(0x2478B4, 0xEBCFA4, 0xE8D6B8, 0x6B5E4E, 0xFFF6E6, 0x6C8296, 0xFFB060, 0x2AA0A8, 0xFFE2A8, 0xC9C6B8, 0.42f, 0.06f, 0.34f),
                 Dusk = Pal(0x283E70, 0xF8985A, 0xEAA878, 0x4A3E3A, 0xFFBE8A, 0x3A4A70, 0xF2865A, 0x2A6A8A, 0xFFB27A, 0xC49478, 0.4f, 0.25f, 0.55f), // weniger Orange: Gebäude behalten ihre Farbe
-                Night = Pal(0x0A0E2C, 0x2A2C5C, 0x363866, 0x15121E, 0x46507E, 0x10122C, 0x6A5AB8, 0x2A4A90, 0xB8C8FF, 0x1E2246, 0.35f, 0.55f, 0.45f),
+                Night = Pal(0x101C38, 0x34406A, 0x424E74, 0x15121E, 0x46507E, 0x10122C, 0x6A5AB8, 0x2A4A90, 0xB8C8FF, 0x1E2246, 0.35f, 0.55f, 0.45f),
                 Storm = Pal(0x8A6A48, 0xD0A070, 0xC89A68, 0x6A5038, 0xE0B888, 0x6A4E36, 0xB07A48, 0x5A3E28, 0xFFD8A0, 0xB88E62, 0.95f, 0.05f, 0.9f),
                 P1 = Body(new Vector3(0.45f, 0.2f, 0.8f), 13f, 0xC8D0E0, 0x8C96AE, 0x9EC8FF, 0.15f, 1.7f, 1f),
                 P2 = Body(new Vector3(-0.62f, 0.16f, 0.55f), 3f, 0xE8C8A8, 0xB08868, 0xFFD8A8, 0f, 4.2f, 0.6f),
                 SunAzimuth = 200f, CloudDensity = 4f, FogDay = 0.007f, FogStorm = 0.022f, Aurora = 0.12f,
-                GradeShadow = Mats.C(0x1E7A8C), GradeHighlight = Mats.C(0xFFC878), Saturation = 1.22f, Bank = 0.85f } },
+                GradeShadow = Mats.C(0x2E6A8C), GradeHighlight = Mats.C(0xFFD49A), Saturation = 1.06f, Bank = 0.85f, Fill = Mats.C(0x8FB0CC) } },
             // PYRA: orange-rote Wolkenmassen, dunkles Dunstband, dunkler Riesenplanet mit Lichtsaum
             { "pyra", new PlanetSky {
-                Day = Pal(0x8A2412, 0xFF8A3A, 0x3A4A48, 0x5A2A1E, 0xFFB070, 0x6A1A10, 0xFF6A2A, 0x7A1A2A, 0xFFC080, 0xA8583A, 0.42f, 0.3f, 0.55f),
+                Day = Pal(0x3E6A78, 0xF2A25E, 0xD9A072, 0x6A4030, 0xFFD2A0, 0x8A4A3C, 0xE8824A, 0x4A5A78, 0xFFD0A0, 0xC48A68, 0.46f, 0.16f, 0.5f),
                 Dusk = Pal(0x3A1026, 0xFF5A20, 0x1E3438, 0x3A1812, 0xFF7A3A, 0x4A1018, 0xFF4A20, 0x4A1040, 0xFF8040, 0x7A3A30, 0.46f, 0.45f, 0.65f),
                 Night = Pal(0x140818, 0x4A1A22, 0x2A2032, 0x160A0A, 0x5A2A2A, 0x180A14, 0xC0502A, 0x4A1448, 0xFFB890, 0x301622, 0.55f, 0.65f, 0.6f),
                 Storm = Pal(0x9A4E2A, 0xE08A4A, 0xC8703E, 0x7A3A20, 0xE89A60, 0x7A3A22, 0xD06A30, 0x6A2A18, 0xFFC080, 0xC8763E, 1f, 0.1f, 1f),
                 P1 = Body(new Vector3(-0.45f, 0.22f, 0.79f), 18f, 0x2A3048, 0x485070, 0xFFC890, 0.35f, 2.3f, 1.3f),
                 P2 = Body(new Vector3(0.55f, 0.3f, 0.62f), 3.5f, 0xC06A4A, 0x7A3A2A, 0xFF9A6A, 0f, 7.1f, 0.5f),
                 SunAzimuth = 160f, CloudScale = 0.7f, CloudDensity = 4.2f, FogDay = 0.009f, FogStorm = 0.036f,
-                GradeShadow = Mats.C(0x5A1E48), GradeHighlight = Mats.C(0xFFA050), Saturation = 1.1f, Contrast = 1.1f, Bank = 1f, BankHeight = 1.2f } },
+                GradeShadow = Mats.C(0x4A4A78), GradeHighlight = Mats.C(0xFFB870), Saturation = 1.0f, Bank = 1f, BankHeight = 1.2f, Fill = Mats.C(0x8E96B4) } },
             // PELAGIA: türkiser Zenit, rosa Horizont, heller Mond, weiche Wolkentürme über dem Meer
             { "pelagia", new PlanetSky {
                 Day = Pal(0x1FA8B8, 0xFFC2CE, 0xFFD6DC, 0x4A7A88, 0xFFE4EC, 0x3E8A9E, 0xFF8AC0, 0x3ABCC0, 0xFFF0DA, 0xE6C4CC, 0.32f, 0.14f, 0.4f),
@@ -176,17 +180,17 @@ namespace RePlanet
                 P2 = Body(new Vector3(0.62f, 0.28f, 0.6f), 3.5f, 0xFFFFFF, 0xC0C8D8, 0xE0E8FF, 0f, 8.8f, 0.4f),
                 SunAzimuth = 240f, CloudScale = 1.1f, CloudDensity = 3.6f, FogDay = 0.006f, FogStorm = 0.024f, Aurora = 0.35f,
                 AuroraA = new Color(0.3f, 1f, 0.8f), AuroraB = new Color(0.9f, 0.4f, 1f),
-                GradeShadow = Mats.C(0x1E8A98), GradeHighlight = Mats.C(0xFFC0D0), Bank = 0.9f } },
+                GradeShadow = Mats.C(0x2A7A98), GradeHighlight = Mats.C(0xFFD6C8), Saturation = 1.06f, Bank = 0.9f, Fill = Mats.C(0x90BCD0) } },
             // NIVALIS: blau-violetter Himmel, zwei Monde, Polarlicht (nachts kräftig, am Tag als Schleier)
             { "nivalis", new PlanetSky {
-                Day = Pal(0x18206A, 0xA088E8, 0xB8B0E8, 0xB8C8D8, 0xECE4FF, 0x3A2E7A, 0x6A8AFF, 0x8A3ACC, 0xFFE8D8, 0xA8B0D8, 0.33f, 0.35f, 0.42f),
+                Day = Pal(0x2450A0, 0xD6CCEA, 0xE2E2F2, 0xB8C8D8, 0xFFF4F0, 0x7484B4, 0x6A8AFF, 0x8A5ACC, 0xFFE2C4, 0xC2CEE2, 0.36f, 0.2f, 0.36f),
                 Dusk = Pal(0x121640, 0xE07A6A, 0x9A7AB0, 0x8A96A8, 0xE89A90, 0x302A66, 0x8A6AFF, 0x3A1A7A, 0xFF9A7A, 0x6A6A94, 0.38f, 0.45f, 0.55f),
-                Night = Pal(0x080A26, 0x1E2A58, 0x243466, 0x34405A, 0x34406E, 0x0C1024, 0x4A7ADC, 0x2A1450, 0xC0D8FF, 0x18224A, 0.3f, 0.6f, 0.4f),
+                Night = Pal(0x0C1838, 0x2C4468, 0x38507A, 0x34405A, 0x34406E, 0x0C1024, 0x4A7ADC, 0x2A1450, 0xC0D8FF, 0x18224A, 0.3f, 0.6f, 0.4f),
                 Storm = Pal(0x8290C0, 0xC8D2F0, 0xD0D8F4, 0x9AA6C8, 0xEEF2FF, 0x7A84B0, 0xA0A8E0, 0x6A70A8, 0xEEF2FF, 0xB8C2E6, 1f, 0.05f, 1f),
                 P1 = Body(new Vector3(0.55f, 0.16f, 0.76f), 11f, 0x9AA4B8, 0x5A6478, 0xFFC8A0, 0.1f, 6.2f, 1.1f),
                 P2 = Body(new Vector3(0.22f, 0.26f, 0.93f), 6.5f, 0xB8A898, 0x786858, 0xFFB890, 0.2f, 9.4f, 0.9f),
                 SunAzimuth = 20f, Aurora = 1f, CloudDensity = 3.8f, FogDay = 0.009f, FogStorm = 0.04f,
-                GradeShadow = Mats.C(0x4A38A8), GradeHighlight = Mats.C(0xC8DCFF), Saturation = 1.15f, Bank = 0.7f } },
+                GradeShadow = Mats.C(0x3A5AA0), GradeHighlight = Mats.C(0xFFE8D8), Saturation = 1.04f, Bank = 0.7f, Fill = Mats.C(0x94B0D8) } },
         };
 
         void Awake()
@@ -197,7 +201,7 @@ namespace RePlanet
             Sun = go.AddComponent<Light>();
             Sun.type = LightType.Directional;
             Sun.shadows = LightShadows.Soft;
-            Sun.shadowStrength = 0.78f; // Schatten nehmen die (farbige) Himmelsaufhellung an
+            Sun.shadowStrength = 0.92f; // die Aufhellung kommt aus dem kühlen Umgebungslicht, nicht aus halb durchlässigen Schatten
             Sun.shadowBias = 0.04f;
             Sun.shadowNormalBias = 0.35f;
             Sun.intensity = 1.1f;
@@ -327,14 +331,14 @@ namespace RePlanet
                 // Nachts leuchtet der große Himmelskörper als Mondlicht
                 Sun.transform.rotation = Quaternion.LookRotation(-ps.P1.Dir);
                 Sun.color = Color.Lerp(new Color(0.6f, 0.68f, 1f), pal.Sun, 0.25f);
-                Sun.intensity = 0.42f * (1f - stormBlend * 0.5f);
+                Sun.intensity = 0.6f * (1f - stormBlend * 0.5f);
             }
             else
             {
                 Sun.transform.rotation = sunRot;
                 // Dämmerung: Sonnenfarbe etwas entsättigen (Lichtfarbe färbt sonst jede Fassade orange)
-                Sun.color = Tame(pal.Sun, duskAmt * DuskTame);
-                Sun.intensity = Mathf.Lerp(0.35f, GameData.Planets.ContainsKey(planet) ? GameData.Planets[planet].SunIntensity : 1.1f, Mathf.Clamp01(elev * 2.5f)) * (1f - stormBlend * 0.55f);
+                Sun.color = Tame(pal.Sun, 0.15f + duskAmt * DuskTame * 0.6f);
+                Sun.intensity = Mathf.Lerp(0.35f, GameData.Planets.ContainsKey(planet) ? GameData.Planets[planet].SunIntensity : 1.1f, Mathf.Clamp01(elev * 2.5f)) * SunKey * (1f - stormBlend * 0.55f);
             }
             // Fotomodus-Belichtung: mit Nachbearbeitung wirkt sie dort (vor dem Tonemapping), sonst auf Licht und Himmel
             float bright = (GameApp.I != null ? GameApp.I.Settings.Brightness : 1f) * (PhotoMode.Active && !PostFX.Running ? PhotoMode.Exposure : 1f);
@@ -431,10 +435,13 @@ namespace RePlanet
             // Umgebungslicht aus dem Himmel: Zenit (mit Wolkenlicht aufgehellt) von oben, Horizontdunst von der Seite,
             // Boden + warmes Sonnen-Rückstrahlen von unten – farbige Schatten statt grauer
             float day = 1f - dark;
-            var nightFloor = new Color(0.07f, 0.075f, 0.13f) * dark;
-            RenderSettings.ambientSkyColor = Max(Color.Lerp(pal.Zenith, pal.CloudLight, 0.3f) * Mathf.Lerp(1.0f, 0.62f, dark), nightFloor) * bright + Color.white * lightning * 0.5f;
-            RenderSettings.ambientEquatorColor = Max(Tame(Color.Lerp(pal.Horizon, pal.Haze, 0.3f), duskTame) * Mathf.Lerp(0.8f, 0.42f, dark), nightFloor * 0.8f) * bright;
-            RenderSettings.ambientGroundColor = (pal.Ground * 0.55f + Tame(pal.Sun, duskTame) * 0.12f * day * (1f - stormBlend)) * bright;
+            var nightFloor = new Color(0.17f, 0.2f, 0.28f) * dark;
+            // Schattenseiten: kühles Himmelslicht (Fill) statt Horizontfarbe – sonst sind Sonne, Schatten, Nebel und Boden dieselbe Farbe
+            float clearDay = day * (1f - stormBlend);
+            var fill = Color.Lerp(Tame(Color.Lerp(pal.Horizon, pal.Haze, 0.3f), duskTame), ps.Fill, clearDay * (0.75f - duskAmt * 0.35f));
+            RenderSettings.ambientSkyColor = Max(Color.Lerp(Color.Lerp(pal.Zenith, pal.CloudLight, 0.3f), ps.Fill, clearDay * 0.6f) * Mathf.Lerp(0.95f, 0.8f, dark), nightFloor) * bright + Color.white * lightning * 0.5f;
+            RenderSettings.ambientEquatorColor = Max(fill * Mathf.Lerp(0.72f, 0.55f, dark), nightFloor * 0.85f) * bright;
+            RenderSettings.ambientGroundColor = (pal.Ground * 0.6f + Tame(pal.Sun, 0.3f) * 0.2f * clearDay) * bright; // Boden wirft warmes Sonnenlicht zurück
             if (cam != null)
             {
                 cam.farClipPlane = Mathf.Lerp(420f, 900f, Mathf.Clamp01((view - 0.5f)));
@@ -478,9 +485,9 @@ namespace RePlanet
             L.FogMax = Underwater ? 1f : 0.9f; // Ferne nie ganz im Dunst: Silhouetten bleiben
             L.AutoExposure = true; // Kalibrierung siehe oben
             L.Exposure = 1f;
-            L.Contrast = Mathf.Lerp(ps.Contrast, 1.05f, stormBlend * 0.7f);
-            L.Saturation = Mathf.Lerp(ps.Saturation, 1.08f, stormBlend * 0.5f) * Mathf.Lerp(1f, 1.02f, dark);
-            L.Vibrance = Mathf.Lerp(0.45f, 0.55f, Mathf.Max(dark, stormBlend));
+            L.Contrast = Mathf.Lerp(ps.Contrast, 1.12f, stormBlend * 0.7f);
+            L.Saturation = Mathf.Lerp(ps.Saturation, 1f, stormBlend * 0.5f) * Mathf.Lerp(1f, 0.86f, dark); // Nachtsehen: weniger Farbe
+            L.Vibrance = Mathf.Lerp(0.18f, 0.1f, Mathf.Max(dark, stormBlend));
             L.SplitAmount = Mathf.Lerp(0.18f, 0.22f, dark) * (1f - stormBlend * 0.3f); // schwächer: kein cremiger Schleier
             // nachts Schatten Richtung Violett statt Türkis-Blau, Lichter bleiben warm (Lampen, Fenster)
             L.ShadowTint = Color.Lerp(ps.GradeShadow, Color.Lerp(pal.Zenith, new Color(0.35f, 0.25f, 0.6f), 0.5f), dark * 0.6f);
@@ -493,7 +500,7 @@ namespace RePlanet
             L.Outline = 0.6f;
             L.OutlineFadeStart = 35f; L.OutlineFadeEnd = 140f;
             L.OutlineColor = Color.Lerp(new Color(0.2f, 0.19f, 0.26f), ps.GradeShadow * 0.35f, 0.3f);
-            L.AO = Underwater ? 0.5f : 0.9f;
+            L.AO = Underwater ? 0.5f : 1.15f;
             if (dark > 0.3f) L.HighlightTint = Color.Lerp(L.HighlightTint, new Color(1f, 0.82f, 0.6f), dark * 0.5f);
             L.ShaftStrength = elev > -0.02f && !Underwater ? (0.3f + duskAmt * 0.45f) * (1f - stormBlend * 0.85f) * (1f - dark) : 0f;
             L.ShaftThreshold = Mathf.Lerp(0.55f, 0.35f, duskAmt);

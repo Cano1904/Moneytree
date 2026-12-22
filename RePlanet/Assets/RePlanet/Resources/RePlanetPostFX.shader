@@ -1,7 +1,7 @@
 // RE:PLANET – eigene Nachbearbeitung für die Built-in Render Pipeline (ohne Pakete), gesteuert von Runtime/Render/PostFX.cs.
 // Pässe: 0 Bloom-Vorfilter (mit Luftperspektive), 1 Bloom-Verkleinern (Dual-Filter), 2 Bloom-Vergrößern (Zelt + Stufe),
 //        3 Sonnenstrahlen-Maske, 4 Sonnenstrahlen-Radialunschärfe, 5 Zusammensetzen (Umgebungsverdeckung, Konturen, Nebel,
-//        Bloom, Strahlen, Belichtung, Kontrast, ACES-Tonemapping, Split-Toning, Sättigung/Vibrance, Vignette, Korn,
+//        Bloom, Strahlen, Belichtung, AgX-Tonemapping mit Kontrast, Split-Toning, Sättigung/Vibrance, Vignette, Korn,
 //        chromatische Aberration, Wolkenschatten), 6 Umgebungsverdeckung (SSAO-Näherung, halbe Auflösung).
 // Koordinaten: „uv“ = Quelltextur, „uvd“ = Bildschirm/Tiefe (auf D3D mit Kantenglättung ist die Quelle gespiegelt).
 // Alle HDR-Eingaben werden begrenzt (NaN → 0, Unendlich → 64), damit ein fehlerhaftes Material nie das ganze Bild
@@ -306,10 +306,36 @@ Shader "Hidden/RePlanet/PostFX"
     }
 
     // ------------------------------------------------------------ Zusammensetzen
-    float3 ACESFilm(float3 x)
+    // AgX (Troy Sobotka; Polynom-Näherung nach Benjamin Wrensch): grelle Farben laufen über die Helligkeit weich zu Weiß,
+    // statt wie bei ACES den Farbton zu verbiegen oder in reines Rot/Blau zu kippen. Eingabe und Ausgabe linear (sRGB-Primärfarben).
+    // look.x = Kontrast (Potenz), look.y = Sättigung im AgX-Raum.
+    float3 TonemapAgX(float3 c, float2 look)
     {
-        // Annäherung nach Narkowicz (ACES RRT+ODT), Eingabe linear, Ausgabe 0..1 linear
-        return saturate((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+        c = max(c, 0.0);
+        float3 v = float3(dot(c, float3(0.842479062253094, 0.0784335999999992, 0.0792237451477643)),
+                          dot(c, float3(0.0423282422610123, 0.878468636469772, 0.0791661274605434)),
+                          dot(c, float3(0.0423756549057051, 0.0784336, 0.879142973793104)));
+        v = saturate((log2(max(v, 1e-10)) + 12.47393) / 16.5);
+        float3 x2 = v * v, x4 = x2 * x2;
+        v = 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232;
+        v = pow(max(v, 0.0), look.x);
+        float l = Lum(v);
+        v = l + (v - l) * look.y;
+        float3 o = float3(dot(v, float3(1.19687900512017, -0.0980208811401368, -0.0990297440797205)),
+                          dot(v, float3(-0.0528968517574562, 1.15190312990417, -0.0989611768448433)),
+                          dot(v, float3(-0.0529716355144438, -0.0980434501171241, 1.15107367264116)));
+        return pow(saturate(o), 2.2);
+    }
+
+    // Farbe außerhalb von 0..1 entlang der Sättigung zurückholen (Farbton und Helligkeit bleiben)
+    float3 FitGamut(float3 c)
+    {
+        float l = saturate(Lum(c));
+        float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+        float k = 1.0;
+        if (mx > 1.0) k = min(k, (1.0 - l) / max(mx - l, 1e-4));
+        if (mn < 0.0) k = min(k, l / max(l - mn, 1e-4));
+        return l + (c - l) * k;
     }
 
     float4 fragComposite(v2f i) : SV_Target
@@ -356,11 +382,7 @@ Shader "Hidden/RePlanet/PostFX"
         col += tex2D(_BloomTex, i.uv).rgb * _Bloom.z;
         col += tex2D(_ShaftTex, i.uvd).rgb * _ShaftColor.rgb * _SunScreen.z * _Grade.x;
 
-        // Kontrast im logarithmischen Raum um Mittelgrau
-        col = max(col, 0.0);
-        col = 0.18 * pow(col / 0.18 + 0.00001, _Grade.y);
-
-        col = ACESFilm(col);
+        col = TonemapAgX(max(col, 0.0), float2(_Grade.y, 1.12));
 
         // Split-Toning: Schatten und Lichter getrennt tönen (Planetenpalette)
         float l = Lum(col);
@@ -375,7 +397,7 @@ Shader "Hidden/RePlanet/PostFX"
         float mn = min(col.r, min(col.g, col.b));
         float satNow = (mx - mn) / max(mx, 0.0001);
         float s = _Grade.z * (1.0 + _Grade.w * (1.0 - satNow));
-        col = max(lerp(l.xxx, col, s), 0.0);
+        col = FitGamut(lerp(l.xxx, col, s));
 
         // Vignette (farbig abgedunkelt)
         float vig = saturate(pow(r2 * 2.0, 1.25) * _Fx.x);
