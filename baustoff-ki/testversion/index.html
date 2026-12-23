@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Emca Testversion</title>
+    <meta name="claude:search" content="Emca Testversion: App für den Baustoffhandel im Garten- und Landschaftsbau. LV hochladen, Einkaufspreise eintragen, Lieferantenanfragen vorbereiten, Angebot als PDF erstellen und beim Kunden nachfassen. Blaue Oberfläche mit unterer Navigation wie eine iPhone-App, gefüllt mit Beispieldaten." />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="format-detection" content="telephone=no" />
+    <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap" rel="stylesheet" />
+    <style>
+      #start { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; background: #161b22; color: #fff; font: 600 17px/1.4 "Archivo", system-ui, sans-serif; text-align: center; padding: 24px; }
+      #start img { width: 64px; height: 64px; }
+      .testrollen { display: flex; align-items: center; justify-content: center; gap: 4px; background: #161b22; color: #c9d1da; padding: calc(5px + env(safe-area-inset-top)) 10px 5px; font: 600 13px/1.2 "Archivo", system-ui, sans-serif; } .testrollen span { margin-right: 4px; }
+      .testrollen button { border: 0; background: none; color: inherit; font: inherit; padding: 9px 12px; border-radius: 7px; cursor: pointer; } .testrollen button[aria-pressed="true"] { background: #f5b301; color: #161b22; }
+    </style>
+  </head>
+  <body>
+    <div id="root"><div id="start"><img src="./icon.svg" alt="" /><div id="startText">Emca wird geladen …</div></div></div>
+    <script type="module" src="./start.jsx"></script>
+  </body>
+</html>

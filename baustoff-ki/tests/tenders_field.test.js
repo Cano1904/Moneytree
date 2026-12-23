@@ -1,0 +1,113 @@
+// Auftragsbörse (öffentlich, ohne Kontaktdaten) und Übergaben Außendienst → Innendienst
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { hasContact } from '../shared/tender.js';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'emca-boerse-'));
+process.env.DATA_DIR = tmp;
+delete process.env.ANTHROPIC_API_KEY;
+const { app } = await import('../server/index.js');
+let server, base, admin, field, huber, meier;
+const raw = (ck, method, url, body) => fetch(base + url, { method, headers: { cookie: ck || '', ...(!body || body instanceof FormData ? {} : { 'content-type': 'application/json' }) }, body: body instanceof FormData ? body : body && JSON.stringify(body) });
+const call = async (...a) => { const r = await raw(...a); const d = await r.json(); assert.ok(r.ok, `${a[1]} ${a[2]} → ${r.status} ${d.error || ''}`); return d; };
+const status = async (...a) => (await raw(...a)).status;
+const login = async (url, body) => { const r = await raw(null, 'POST', url, body); assert.ok(r.ok, `${url} ${r.status}`); return r.headers.get('set-cookie').split(';')[0]; };
+before(async () => {
+  server = app.listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}/api`;
+  admin = await login('/auth/register', { name: 'Ina Innen', email: 'ina@firma.de', password: 'geheim123' });
+  const code = (await call(admin, 'GET', '/settings')).registration_code;
+  field = await login('/auth/register', { name: 'Otto Außen', email: 'otto@firma.de', password: 'geheim123', role: 'aussendienst', code });
+  const k = (name, company, email) => login('/auth/register-customer', { name, company, email, phone: '0711 998877', password: 'geheim123' });
+  huber = await k('Kai Huber', 'Huber Privat', 'huber@geheim.de'); meier = await k('Mia Meier', 'Meier GaLaBau', 'meier@galabau.de');
+});
+after(() => { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); });
+const pub = { kind: 'auftrag', title: 'Hof pflastern', region: '70565 Stuttgart', text: 'Ca. 80 m², Zufahrt für LKW möglich', deadline: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10) };
+const applicant = { name: 'Pflasterbau Süd', contact: 'Sam Süd', email: 'info@sued.de' };
+
+test('Ausschreibung ist öffentlich, Auftraggeber bleibt bis zur Zusage unbekannt', async () => {
+  const { id } = await call(huber, 'POST', '/portal/requests', { name: 'Hofeinfahrt Familie Huber', site: 'Lindenweg 7, Stuttgart', job: 'Altes Pflaster raus, neues rein' });
+  const d = await call(huber, 'GET', `/portal/requests/${id}`);
+  assert.deepEqual([d.positions.length, d.positions[0].qty, d.positions[0].unit], [1, 1, 'psch']);
+  assert.equal((await call(null, 'GET', '/public/tenders')).length, 0, 'Entwurf ist nicht öffentlich');
+  assert.equal(await status(meier, 'POST', `/portal/requests/${id}/publish`, pub), 404, 'fremdes LV');
+  assert.equal(await status(huber, 'POST', `/portal/requests/${id}/publish`, { ...pub, deadline: '2020-01-01' }), 400);
+  const code = (await call(huber, 'POST', `/portal/requests/${id}/publish`, pub)).public_code;
+  const priv = /Huber|Lindenweg|0711|geheim\.de/;
+  const list = await call(null, 'GET', '/public/tenders?q=stuttgart');
+  assert.equal(list.length, 1);
+  assert.equal((await call(null, 'GET', '/public/tenders?kind=material')).length, 0);
+  assert.doesNotMatch(JSON.stringify([list, await call(null, 'GET', `/public/tenders/${code}`)]), priv);
+
+  assert.equal(await status(huber, 'POST', `/public/tenders/${code}/bid`, applicant), 400, 'nicht auf die eigene bieten');
+  assert.equal(await status(null, 'POST', `/public/tenders/${code}/bid`, { name: 'X' }), 400);
+  const a = (await call(null, 'POST', `/public/tenders/${code}/bid`, applicant)).token;
+  const b = (await call(meier, 'POST', `/public/tenders/${code}/bid`, { ...applicant, name: 'Meier GaLaBau' })).token;
+  assert.equal((await call(meier, 'POST', `/public/tenders/${code}/bid`, applicant)).token, b, 'kein zweites Angebot je Konto');
+  assert.equal((await call(huber, 'GET', `/portal/requests/${id}`)).bids.length, 0, 'Bewerber ohne Angebot erscheinen nicht');
+  assert.doesNotMatch(JSON.stringify(await call(null, 'GET', `/public/bid/${a}`)), priv);
+  const pos = d.positions[0].id;
+  await call(null, 'PUT', `/public/bid/${a}`, { submit: true, items: { [pos]: { price: 9000 } } });
+  await call(meier, 'PUT', `/public/bid/${b}`, { submit: true, items: { [pos]: { price: 8500 } } });
+  const got = await call(huber, 'GET', `/portal/requests/${id}`);
+  assert.equal(got.bids.length, 2);
+  assert.ok(!JSON.stringify(got).includes(a), 'Kunde bekommt den geheimen Link des Betriebs nicht');
+  await call(huber, 'POST', `/portal/requests/${id}/award`, { bid_id: got.bids.find((x) => x.name === 'Meier GaLaBau').id });
+  assert.equal((await call(null, 'GET', `/public/bid/${b}`)).customer.email, 'huber@geheim.de', 'Gewinner bekommt die Kontaktdaten');
+  assert.doesNotMatch(JSON.stringify(await call(null, 'GET', `/public/bid/${a}`)), priv, 'Verlierer nicht');
+  assert.equal((await call(meier, 'GET', '/portal/my-bids'))[0].won, 1);
+  assert.equal((await call(null, 'GET', '/public/tenders')).length, 0, 'vergeben → nicht mehr gelistet');
+});
+
+test('Händler übernimmt eine Ausschreibung; Betreiber kann sperren', async () => {
+  const mk = async (name) => { const { id } = await call(huber, 'POST', '/portal/requests', { name, text: '80 m² Betonpflaster 20/10/8\n6 t Splitt 2/5' }); return { id, code: (await call(huber, 'POST', `/portal/requests/${id}/publish`, { ...pub, title: name, kind: 'material' })).public_code }; };
+  const x = await mk('Pflaster Los 1');
+  assert.equal(await status(huber, 'POST', `/tenders/${x.code}/take`), 403);
+  const { project_id: pid } = await call(admin, 'POST', `/tenders/${x.code}/take`);
+  assert.equal((await call(admin, 'POST', `/tenders/${x.code}/take`)).project_id, pid, 'nur einmal');
+  assert.equal((await call(admin, 'GET', `/projects/${pid}`)).lvs[0].totals.count, 2);
+  await call(null, 'POST', `/public/tenders/${x.code}/report`, { text: 'Spam' });
+  assert.equal((await call(admin, 'GET', '/tenders/reported')).length, 1);
+  assert.equal(await status(field, 'POST', `/tenders/${x.code}/block`), 403);
+  await call(admin, 'POST', `/tenders/${x.code}/block`);
+  assert.equal(await status(null, 'GET', `/public/tenders/${x.code}`), 404);
+  assert.equal(await status(huber, 'POST', `/portal/requests/${x.id}/publish`, pub), 400, 'gesperrt bleibt gesperrt');
+  const y = await mk('Pflaster Los 2');
+  await call(huber, 'POST', `/portal/requests/${y.id}/unpublish`);
+  assert.equal(await status(null, 'GET', `/public/tenders/${y.code}`), 404);
+  assert.ok(hasContact('ruf an 0171 2345678') && hasContact('a@b.de') && !hasContact('70565 Stuttgart, 80 m², 20/10/8, bis 01.02.2027'));
+});
+
+test('Übergabe: Außendienst meldet, Innendienst fragt zurück und macht ein LV daraus', async () => {
+  const fd = new FormData();
+  fd.append('customer_name', 'Neukunde Berg'); fd.append('topic', 'Angebot machen'); fd.append('text', 'Will bis Freitag Preise');
+  fd.append('files', new Blob(['Pos;Kurztext;Menge;Einheit\n0010;Betonpflaster 20/10/8 grau;100;m²\n0020;Bordstein 8/20/100;40;m\n']), 'lv.csv');
+  fd.append('files', new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mp4' }), 'Sprachnachricht.m4a');
+  assert.equal(await status(huber, 'POST', '/field-notes', { text: 'x' }), 403, 'nur Mitarbeiter');
+  assert.equal(await status(field, 'POST', '/field-notes', { text: ' ' }), 400);
+  const n = await call(field, 'POST', '/field-notes', fd);
+  assert.deepEqual([n.files.length, n.status, n.mine], [2, 'offen', true]);
+  assert.deepEqual((await call(admin, 'GET', '/dashboard')).field, { open: 1, replies: 0 });
+  assert.deepEqual((await call(field, 'GET', '/dashboard')).field, { open: 0, replies: 0 });
+  const me = (await call(admin, 'GET', '/auth/status')).user.id;
+  assert.equal((await call(admin, 'PATCH', `/field-notes/${n.id}`, { assignee_id: me })).status, 'in_arbeit');
+  await call(admin, 'POST', `/field-notes/${n.id}/messages`, { text: 'Farbe grau oder anthrazit?' });
+  assert.equal((await call(field, 'GET', '/field-counts')).replies, 1);
+  await call(field, 'POST', `/field-notes/${n.id}/messages`, { text: 'grau' });
+  assert.equal((await call(field, 'GET', '/field-counts')).replies, 0);
+  assert.equal((await call(admin, 'GET', '/field-counts')).replies, 1);
+  const r = await call(admin, 'POST', `/field-notes/${n.id}/project`, { name: 'Hof Berg', document_id: n.files[0].id });
+  assert.equal(r.count, 2);
+  const p = await call(admin, 'GET', `/projects/${r.project_id}`);
+  assert.equal(p.customer_name, 'Neukunde Berg');
+  assert.equal(p.documents.length, 2, 'Datei wird nicht doppelt abgelegt');
+  assert.equal(p.lvs.length, 1);
+  assert.equal((await call(admin, 'GET', '/field-counts')).replies, 0, 'mit dem LV ist die Antwort bearbeitet');
+  await call(field, 'POST', `/field-notes/${n.id}/messages`, { text: 'Doch lieber anthrazit' });
+  assert.equal((await call(admin, 'GET', '/field-notes'))[0]?.id, n.id, 'neue Antwort holt die erledigte Übergabe zurück in die Liste');
+  const mine = (await call(field, 'GET', '/field-notes?done=1&mine=1'))[0];
+  assert.deepEqual([mine.status, mine.project_name], ['erledigt', 'Hof Berg']);
+  assert.equal(await status(field, 'DELETE', `/field-notes/${n.id}`), 400, 'mit LV nicht löschbar');
+});
