@@ -8,6 +8,8 @@ import { TEST } from '../testversion.js';
 import { MODES } from '../../../shared/groups.js';
 
 const LINKS = [
+  ['/projekte', 'folder', 'Alle LVs', 'Laufend und abgeschlossen'],
+  ['/boerse', 'layers', 'Auftragsbörse', 'Öffentliche Anfragen übernehmen'],
   ['/wiedervorlagen', 'clock', 'Nachfassen', 'Angebote, die beim Kunden liegen', 'fu'],
   ['/anfragen', 'mail', 'Lieferantenanfragen', 'Wer muss noch Preise schicken?', 'req'],
   ['/lieferanten', 'truck', 'Lieferanten', 'Anrufen, Kontakte, Preise'],

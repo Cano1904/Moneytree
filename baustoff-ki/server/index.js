@@ -10,6 +10,8 @@ import offers from './routes/offers.js';
 import misc from './routes/misc.js';
 import { HttpError, lanAddresses } from './util.js';
 import portalStaff from './routes/portalStaff.js';
+import tenders, { publicTenders } from './routes/tenders.js';
+import field from './routes/field.js';
 import portal, { publicBids } from './routes/portal.js';
 import { authRouter, loadUser, requireAuth, requireStaff } from './auth.js';
 
@@ -21,9 +23,10 @@ app.get('/api/health', (req, res) => res.json({ ok: true })); // für Hosting-Pl
 app.use(express.json({ limit: '10mb' }));
 app.use(loadUser);
 app.use('/api', authRouter);
+app.use('/api', publicTenders); // Auftragsbörse, ohne Anmeldung lesbar
 app.use('/api', publicBids); // Händler geben Preise über einen geheimen Link ab, ohne Konto
 app.use('/api/portal', requireAuth, portal); // Kundenbereich
-app.use('/api', requireAuth, requireStaff, projects, lv, suppliers, offers, portalStaff, misc);
+app.use('/api', requireAuth, requireStaff, projects, lv, suppliers, offers, portalStaff, tenders, field, misc);
 app.use('/api', (req, res) => res.status(404).json({ error: 'Unbekannter API-Endpunkt' }));
 
 const dist = path.resolve(import.meta.dirname, '..', 'dist');

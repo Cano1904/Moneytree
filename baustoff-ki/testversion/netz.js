@@ -1,7 +1,10 @@
 // Leitet fetch('/api/…') an die Server-Logik im Browser um
-let keks = '';
-try { keks = localStorage.getItem('emca-test-sitzung') || ''; } catch { /* */ }
-const merke = (v) => { keks = v; try { localStorage.setItem('emca-test-sitzung', v); } catch { /* */ } };
+// Jede Rolle hat eine eigene Sitzung, damit man zwischen Büro, Außendienst und Kunde wechseln kann
+let rolle = 'buero'; let keks = ''; const kekse = {};
+const ort = () => `emca-test-sitzung${rolle === 'buero' ? '' : `-${rolle}`}`;
+export const setzeRolle = (r) => { rolle = r; try { keks = localStorage.getItem(ort()) || kekse[ort()] || ''; } catch { keks = kekse[ort()] || ''; } };
+setzeRolle('buero');
+const merke = (v) => { keks = v; kekse[ort()] = v; try { localStorage.setItem(ort(), v); } catch { /* */ } };
 
 export function installiereNetz(app) {
   const original = globalThis.fetch.bind(globalThis);

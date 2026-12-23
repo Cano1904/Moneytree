@@ -2,14 +2,14 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import Icon from '../components/Icon.jsx';
+import Tenders, { Tender } from '../pages/Tenders.jsx';
 import Home from './Home.jsx';
 import NewRequest from './NewRequest.jsx';
 import Request from './Request.jsx';
 import Dealers from './Dealers.jsx';
 import Account from './Account.jsx';
-import './portal.css';
 
-const LINKS = [['/', 'folder', 'Meine LVs'], ['/haendler', 'truck', 'Händler'], ['/konto', 'user', 'Konto']];
+const LINKS = [['/', 'folder', 'Meine LVs'], ['/boerse', 'layers', 'Auftragsbörse'], ['/haendler', 'truck', 'Händler'], ['/konto', 'user', 'Konto']];
 const RequestRoute = () => { const { id } = useParams(); return <Request key={id} id={id} />; };
 
 export default function PortalApp({ user, company, onLogout, onUser }) {
@@ -31,6 +31,8 @@ export default function PortalApp({ user, company, onLogout, onUser }) {
           <Route path="/" element={<Home user={user} onFile={setFile} />} />
           <Route path="/neu" element={<NewRequest file={file} clearFile={() => setFile(null)} />} />
           <Route path="/lv/:id" element={<RequestRoute />} />
+          <Route path="/boerse" element={<Tenders role="kunde" />} />
+          <Route path="/boerse/:code" element={<Tender role="kunde" user={user} />} />
           <Route path="/haendler" element={<Dealers />} />
           <Route path="/konto" element={<Account user={user} company={company} onLogout={onLogout} onUser={onUser} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -39,7 +41,7 @@ export default function PortalApp({ user, company, onLogout, onUser }) {
       <nav className="bottomnav" aria-label="Hauptmenü">
         <NavLink to="/" className={active('/') && pathname !== '/neu' ? 'active' : ''} end><Icon name="folder" size={22} />Meine LVs</NavLink>
         <Link to="/neu" className="bn-plus"><span><Icon name="plus" size={24} /></span>Neues LV</Link>
-        <NavLink to="/haendler"><Icon name="truck" size={22} />Händler</NavLink>
+        <NavLink to="/boerse"><Icon name="layers" size={22} />Börse</NavLink>
         <NavLink to="/konto"><Icon name="user" size={22} />Konto</NavLink>
       </nav>
     </div>

@@ -6,6 +6,7 @@ import { Badge, useAction, useLoad } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { useApp } from '../App.jsx';
 import { PHASES } from '../../../shared/status.js';
+import { NOTE_STATUS } from '../../../shared/fieldNote.js';
 import { fmtEUR, fmtDate } from '../../../shared/format.js';
 
 const STEP_ICON = { lv: 'upload', preise: 'euro', warten: 'clock', angebot: 'file', angebot_neu: 'refresh', senden: 'send', nachfassen: 'phone' };
@@ -14,7 +15,9 @@ const when = (iso) => { const d = dayDiff(iso); return d < -1 ? `seit ${-d} Tage
 
 export default function Dashboard() {
   const { data, reload } = useLoad('/dashboard');
-  const { user, openNewLv, isAdmin, refreshCounts } = useApp();
+  const { user, openNewLv, openFieldNote, fieldTick, isAdmin, refreshCounts } = useApp();
+  const outside = user.role === 'aussendienst';
+  const notes = useLoad(outside ? '/field-notes?mine=1' : '/field-notes', [fieldTick]);
   const nav = useNavigate();
   const [run, busy] = useAction();
   const [over, setOver] = useState(false);
@@ -28,13 +31,14 @@ export default function Dashboard() {
   const act = list.filter((p) => !p.step.waiting || p.late);
   const wait = list.filter((p) => p.step.waiting && !p.late);
   const shown = all ? act : act.slice(0, 8);
+  const field = (notes.data || []).filter((x) => outside || !x.mine);
   const n = Object.fromEntries(data.phases.map((p) => [p.id, p.n]));
   const row = (p) => (
     <Link key={p.id} to={`/projekte/${p.id}?tab=${p.step.tab}`} className={`todo ${p.step.urgent || (p.deadline && dayDiff(p.deadline) <= 1) ? 'hot' : ''}`}>
       <span className="todo-ico"><Icon name={STEP_ICON[p.step.id]} /></span>
       <span className="grow">
         <b>{p.name}</b>
-        <span className="muted small">{p.customer_name || 'ohne Kunde'}</span>
+        <span className="muted small">{p.customer_name || 'ohne Kunde'}{p.source === 'portal' && <i className="srcbadge">{p.portal_unread ? `${p.portal_unread} neue ${p.portal_unread === 1 ? 'Nachricht' : 'Nachrichten'}` : 'Kundenportal'}</i>}</span>
       </span>
       <span className="todo-step">
         <b>{p.step.label}</b>
@@ -55,7 +59,7 @@ export default function Dashboard() {
             <h1>{greet}, {user.name.split(' ')[0]}</h1>
             <p>{over ? 'Datei loslassen – das LV wird eingelesen.' : empty ? 'Laden Sie Ihr erstes LV hoch – Emca liest die Positionen aus.' : act.length ? `${act.length} ${act.length === 1 ? 'LV wartet' : 'LVs warten'} auf Sie.` : 'Alles erledigt – im Moment wartet nichts auf Sie.'}</p>
           </div>
-          <button className="btn primary big-hero" onClick={() => openNewLv()}><Icon name="upload" /> Neues LV hochladen</button>
+          {outside ? <div className="row"><button className="btn primary big-hero" onClick={() => openFieldNote()}><Icon name="send" /> Ans Büro schicken</button><button className="btn big-hero" onClick={() => openNewLv()}>LV hochladen</button></div> : <button className="btn primary big-hero" onClick={() => openNewLv()}><Icon name="upload" /> Neues LV hochladen</button>}
         </div>
       </div>
 
@@ -75,6 +79,15 @@ export default function Dashboard() {
             {PHASES.filter((p) => p.id !== 'verloren' && (p.id !== 'fertig' || n[p.id])).map((p) => <button key={p.id} onClick={() => nav(`/projekte?phase=${p.id}`)}><b>{n[p.id]}</b><span>{p.id === 'auftrag' ? 'Aufträge' : p.label}</span></button>)}
             {data.openOffers.value > 0 && <button onClick={() => nav('/projekte?phase=kunde')}><b>{fmtEUR(data.openOffers.value)}</b><span>offene Angebote</span></button>}
           </div>
+          {field.length > 0 && (
+            <div className="card" style={{ padding: 0 }}>
+              <div className="listhead"><h2>{outside ? 'Meine Übergaben' : 'Vom Außendienst'}</h2><Link to="/uebergaben">Alle ansehen</Link></div>
+              {field.slice(0, 4).map((x) => (
+                <Link key={x.id} to="/uebergaben" className="todo"><span className="todo-ico"><Icon name={x.files.some((d) => d.mime?.startsWith('audio')) ? 'mic' : x.files.length ? 'camera' : 'inbox'} /></span><span className="grow"><b>{x.customer || x.topic}</b><span className="muted small">{x.text?.slice(0, 90) || x.topic}</span></span>
+                  <span className="todo-step"><b>{x.unread ? 'Neue Antwort' : outside ? (x.assignee_name ? `${x.assignee_name} kümmert sich` : NOTE_STATUS[x.status].label) : x.topic}</b><span className="muted small">{outside ? x.topic : x.assignee_name || x.author_name}</span></span><Icon name="arrow" size={18} className="muted" /></Link>
+              ))}
+            </div>
+          )}
           <div className="card" style={{ padding: 0 }}>
             <div className="listhead"><h2>Das steht an</h2>{data.todo.some((p) => p.owner_id !== user.id) && <label className="row small"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> nur meine</label>}</div>
             {shown.map(row)}

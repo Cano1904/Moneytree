@@ -5,7 +5,7 @@ import { fmtDateTime } from '../../../shared/format.js';
 
 const utc = (s) => (/[zZ]$|\+/.test(s) ? s : `${s.replace(' ', 'T')}Z`);
 
-export default function Chat({ messages, me, other, onSend, disabled, placeholder = 'Nachricht schreiben' }) {
+export default function Chat({ messages, me, other, onSend, disabled, placeholder = 'Nachricht schreiben', empty = 'Noch keine Nachrichten. Hier klären Sie Farbe, Lieferung oder Alternativen.' }) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const end = useRef();
@@ -19,8 +19,8 @@ export default function Chat({ messages, me, other, onSend, disabled, placeholde
   return (
     <div className="chat">
       <div className="chat-list" ref={end}>
-        {messages.length ? messages.map((m) => <div key={m.id} className={`msg ${m.sender === me ? 'mine' : ''}`}><div className="msg-text">{m.text}</div><small>{m.sender === me ? 'Sie' : other} · {fmtDateTime(utc(m.created_at))}</small></div>)
-          : <div className="muted small">Noch keine Nachrichten. Hier klären Sie Farbe, Lieferung oder Alternativen.</div>}
+        {messages.length ? messages.map((m) => <div key={m.id} className={`msg ${m.sender === me ? 'mine' : ''}`}><div className="msg-text">{m.text}</div><small>{m.sender === me ? 'Sie' : m.who || other} · {fmtDateTime(utc(m.created_at))}</small></div>)
+          : <div className="muted small">{empty}</div>}
       </div>
       {!disabled && (
         <form className="chat-form" onSubmit={send}>

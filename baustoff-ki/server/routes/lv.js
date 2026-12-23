@@ -42,24 +42,28 @@ function createLv({ projectId, name, format, parseMethod, parseInfo, sourceDocId
 }
 export { createLv, runChecks };
 
-r.post('/projects/:id/lvs/upload', upload.single('file'), async (req, res) => {
-  const project = must(get('SELECT * FROM projects WHERE id = ?', req.params.id), 'Projekt');
-  if (!req.file) throw bad('Keine Datei hochgeladen');
-  const filename = fixName(req.file);
-  const mime = req.file.mimetype && req.file.mimetype !== 'application/octet-stream' ? req.file.mimetype : mimeFor(filename);
-  const docId = saveDocument({ buf: req.file.buffer, filename, mime, projectId: project.id, category: 'lv_original', userId: uid(req) });
+/** Datei einlesen und als LV am Projekt anlegen. docId: Datei liegt schon in der Projektakte (Übergabe vom Außendienst). */
+export async function importLv({ projectId, buf, filename, mime, docId = null, name, useAi = true, userId = null }) {
+  const project = must(get('SELECT * FROM projects WHERE id = ?', projectId), 'Projekt');
+  docId ??= saveDocument({ buf, filename, mime, projectId: project.id, category: 'lv_original', userId });
   let result;
   try {
-    result = await analyzeLv({ buf: req.file.buffer, filename, mime, mode: project.mode, useAi: req.body.useAi !== 'false' });
+    result = await analyzeLv({ buf, filename, mime, mode: project.mode, useAi });
   } catch (e) {
     throw bad(`Analyse fehlgeschlagen: ${e.message}. Das Original ist in der Projektakte gespeichert.`);
   }
-  const lvId = createLv({ projectId: project.id, name: req.body.name || filename.replace(/\.[^.]+$/, ''), format: result.format, parseMethod: result.info.method, parseInfo: result.info, sourceDocId: docId, meta: result.meta, positions: result.positions, userId: uid(req) });
+  const lvId = createLv({ projectId: project.id, name: name || filename.replace(/\.[^.]+$/, ''), format: result.format, parseMethod: result.info.method, parseInfo: result.info, sourceDocId: docId, meta: result.meta, positions: result.positions, userId });
   runChecks(lvId);
   if (result.detected) run('UPDATE projects SET detected_mode = ?, detected_confidence = ? WHERE id = ?', result.detected.mode, result.detected.confidence, project.id);
-  if (result.positions.length) advanceProject(project.id, 'lv_analysiert', uid(req));
+  if (result.positions.length) advanceProject(project.id, 'lv_analysiert', userId);
   touchProject(project.id);
-  res.json({ lvId, count: result.positions.length, info: result.info, detected: result.detected, projectMode: project.mode });
+  return { lvId, count: result.positions.length, info: result.info, detected: result.detected, projectMode: project.mode };
+}
+r.post('/projects/:id/lvs/upload', upload.single('file'), async (req, res) => {
+  if (!req.file) throw bad('Keine Datei');
+  const filename = fixName(req.file);
+  const mime = req.file.mimetype && req.file.mimetype !== 'application/octet-stream' ? req.file.mimetype : mimeFor(filename);
+  res.json(await importLv({ projectId: req.params.id, buf: req.file.buffer, filename, mime, name: req.body.name, useAi: req.body.useAi !== 'false', userId: uid(req) }));
 });
 
 r.post('/projects/:id/lvs', (req, res) => {

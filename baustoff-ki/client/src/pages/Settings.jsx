@@ -27,7 +27,7 @@ export default function Settings() {
   return (
     <div className="page">
       <div className="head"><h1>Einstellungen</h1></div>
-      <div className="grid g2">
+      <div className="grid g2" style={{ alignItems: 'start' }}>
         <div className="card stack">
           <h2>Firma (Deckblatt & Mails)</h2>
           {F({ k: 'company_name', label: 'Firmenname' })}
@@ -40,6 +40,7 @@ export default function Settings() {
         <div className="stack">
           {!TEST && <>
           <Team s={s} onCode={(c) => setS({ ...s, registration_code: c })} />
+          <PortalUsers on={Boolean(s.portal_enabled)} toggle={set('portal_enabled')} />
           <Password />
           <MobileSetup />
           </>}
@@ -147,6 +148,28 @@ function Team({ s, onCode }) {
           <div className="row"><button className="btn primary" onClick={async () => { const r = await run(() => api.post('/users', nu), 'Mitarbeiter angelegt'); if (r) { setNu(null); users.reload(); } }}>Anlegen</button><button className="btn ghost" onClick={() => setNu(null)}>Abbrechen</button></div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Kundenbereich ein/aus und Kundenkonten verwalten. */
+function PortalUsers({ on, toggle }) {
+  const { data, reload } = useLoad('/portal-users');
+  const [q, setQ] = useState('');
+  const [run] = useAction();
+  const ask = useAsk();
+  const patch = async (u, b, msg) => { if (await run(() => api.patch(`/portal-users/${u.id}`, b), msg)) reload(); };
+  const list = (data || []).filter((u) => !q || `${u.name} ${u.company || ''} ${u.email}`.toLowerCase().includes(q.toLowerCase()));
+  return (
+    <div className="card stack">
+      <h2>Kundenbereich und Auftragsbörse</h2>
+      <label className="checkline"><input type="checkbox" checked={on} onChange={toggle} /><span>Kunden dürfen sich registrieren, LVs schicken und Aufträge ausschreiben</span></label>
+      {data?.length > 8 && <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Kundenkonto suchen" />}
+      {data?.length ? <div className="list">{list.slice(0, 30).map((u) => (
+        <div key={u.id} className="row" style={{ opacity: u.active ? 1 : 0.5 }}><div className="grow"><b>{u.company || u.name}</b><div className="muted small">{u.name} · {u.email}</div></div>
+          <button className="btn sm" onClick={async () => { const pw = await ask({ title: `Neues Passwort für ${u.name}`, text: 'Bitte vorher prüfen, dass wirklich dieser Kunde danach fragt.', input: 'Neues Passwort (mind. 8 Zeichen)', ok: 'Setzen' }); if (pw) patch(u, { password: pw }, 'Passwort gesetzt'); }}>Passwort</button>
+          <button className="btn sm" onClick={() => patch(u, { active: u.active ? 0 : 1 }, u.active ? 'Gesperrt' : 'Freigegeben')}>{u.active ? 'Sperren' : 'Freigeben'}</button></div>
+      ))}</div> : <div className="muted small">Noch keine Kundenkonten. Kunden laden Sie in der Kundenakte ein.</div>}
     </div>
   );
 }

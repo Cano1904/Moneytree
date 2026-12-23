@@ -11,6 +11,7 @@ import { PROJECT_STATUS, DOC_CATEGORIES, FINAL_STATUS, nextStep, phaseOf, status
 import { MODES } from '../../../shared/groups.js';
 import { fmtDate, fmtDateTime } from '../../../shared/format.js';
 import { useApp } from '../App.jsx';
+import PortalBox from '../components/PortalBox.jsx';
 
 // Alte Reiter-Namen (Lesezeichen, Links) auf die vier Bereiche abbilden
 const ALIAS = { anfragen: 'lieferanten', uebersicht: 'unterlagen', plaene: 'unterlagen', akte: 'unterlagen', verlauf: 'unterlagen' };
@@ -23,7 +24,7 @@ export default function Project() {
   const ask = useAsk();
   const nav = useNavigate();
   const { state: navState } = useLocation();
-  const { refreshCounts, showHochbau, isAdmin } = useApp();
+  const { refreshCounts, showHochbau, isAdmin, openFieldNote } = useApp();
   if (!p) return <div className="page muted">Lade …</div>;
   const patch = async (b) => { await run(() => api.patch(`/projects/${id}`, b)); reload(); refreshCounts?.(); };
   const refresh = async () => { await reload(); refreshCounts?.(); };
@@ -59,6 +60,7 @@ export default function Project() {
         </div>
         <Menu title="Weitere Aktionen" className="ghost" items={[
           phone && { label: `Anrufen: ${phone}`, icon: 'phone', href: `tel:${phone}` },
+          { label: 'Nachricht ans Büro', icon: 'send', onClick: () => openFieldNote({ project: p }) },
           { label: 'Projektdaten bearbeiten', icon: 'edit', onClick: () => setTab('unterlagen') },
           !FINAL_STATUS.includes(p.status) && { label: 'Auftrag erhalten', icon: 'check', onClick: () => patch({ status: 'auftrag' }) },
           !FINAL_STATUS.includes(p.status) && { label: 'Verloren', icon: 'x', onClick: () => patch({ status: 'verloren' }) },
@@ -72,6 +74,7 @@ export default function Project() {
           <button className="btn sm" onClick={() => patch({ mode: p.detected_mode })}>Umstellen</button>
         </div>
       )}
+      {p.source === 'portal' && <PortalBox project={p} />}
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
       {step && step.tab !== tab && tab !== 'unterlagen' && !(step.id === 'preise') && (
         <div className={`nextstep ${step.waiting ? 'wait' : ''}`}><Icon name={step.waiting ? 'clock' : 'check'} /><b className="grow">{step.label}</b><button className={`btn ${step.waiting ? '' : 'primary'}`} onClick={() => setTab(step.tab)}>{step.action} <Icon name="arrow" size={16} /></button></div>

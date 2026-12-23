@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api.js';
 import { Field, Modal, useAction } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
@@ -14,6 +15,7 @@ export default function Account({ user, company, onLogout, onUser }) {
   return (
     <div className="pnarrow stack">
       <h1>Konto</h1>
+      <Link to="/haendler" className="card row show-mobile" style={{ color: 'var(--text)' }}><Icon name="truck" /><b className="grow">Meine Händler</b><Icon name="arrow" size={16} /></Link>
       <div className="card stack">
         <Field label="Name"><input value={f.name} onChange={set('name')} autoComplete="name" /></Field>
         <Field label="Firma"><input value={f.company} onChange={set('company')} autoComplete="organization" /></Field>

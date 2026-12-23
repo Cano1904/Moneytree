@@ -369,3 +369,13 @@ button { color: inherit; }
 .sidepick { display: grid; gap: 10px; } .sidepick button { display: flex; align-items: center; gap: 14px; padding: 18px 16px; text-align: left; font: inherit; border: 1px solid var(--line2); border-radius: var(--radius); background: var(--panel); cursor: pointer; } .sidepick button:hover { border-color: var(--brand); } .sidepick span { flex: 1; } .sidepick b { display: block; font-size: 16px; } .sidepick small { color: var(--muted); font-size: 13px; }
 .srcbadge { display: inline-flex; align-items: center; gap: 5px; margin-left: 8px; padding: 1px 8px; border-radius: 5px; background: var(--amber-bg); color: var(--yellow); font-size: 12px; font-weight: 600; vertical-align: 1px; } .todo > .grow .srcbadge { display: inline-flex; }
 .portalbox { margin-bottom: 14px; } .portalbox > summary { color: var(--text); }
+.authboerse { display: flex; align-items: center; justify-content: center; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); font-weight: 600; }
+/* ---------- Übergaben ---------- */
+.narrowpage { max-width: 900px; margin-left: 0; }
+.bigpicks { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; } .btn.bigpick { flex-direction: column; justify-content: center; min-height: 92px; gap: 8px; white-space: normal; text-align: center; padding: 10px 6px; } .btn.recording { background: var(--red); border-color: var(--red); color: #fff; } .recording i { width: 14px; height: 14px; border-radius: 3px; background: #fff; }
+.mf .grow { flex: 1; justify-content: center; }
+.fnote { display: grid; gap: 10px; padding: 16px 18px; } .fnote + .fnote { margin-top: 10px; } .fnote.late { box-shadow: inset 4px 0 0 var(--red); } .fnote p { margin: 0; font-size: 15.5px; } .fnote-t { font-size: 16px; } .fnote .chat { margin: 0; }
+.fnote-pics { display: flex; gap: 8px; flex-wrap: wrap; } .fnote-pics img, .fnote-load { width: 132px; height: 100px; object-fit: cover; border-radius: 9px; display: block; background: var(--gray-bg); }
+.role-pick.three { grid-template-columns: repeat(3, 1fr); } @media (max-width: 560px) { .role-pick.three { grid-template-columns: 1fr; } }
+.fnote-h { display: flex; align-items: flex-start; gap: 8px; } .fnote-w { flex: 1; min-width: 0; } .checkline { display: flex; gap: 10px; align-items: flex-start; } .checkline input { margin-top: 3px; flex: none; }
+@media (max-width: 760px) { .fnote-h { flex-wrap: wrap; } .fnote-w { flex-basis: 100%; } .fnote-h .menu { margin-left: auto; } }

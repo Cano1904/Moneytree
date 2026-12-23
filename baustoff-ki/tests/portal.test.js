@@ -83,6 +83,8 @@ test('Ablauf: LV hochladen, an drei Händler schicken, vergleichen, zusagen', as
   const proj = await call(staff, 'GET', `/projects/${p.id}`);
   const lvId = proj.lvs[0].id;
   const lv = await call(staff, 'GET', `/lvs/${lvId}`);
+  const leer = await call(staff, 'POST', `/projects/${p.id}/offers`, { lv_id: lvId, parts: [{ type: 'lv_generated' }] });
+  assert.equal(await status(staff, 'POST', `/offers/${leer.id}/sent`, { portal: true }), 400, 'ohne Preis keine Freigabe');
   await call(staff, 'POST', `/lvs/${lvId}/quick`, { items: lv.positions.map((x, i) => ({ id: x.id, ek: [15, 8, 10][i], markup_pct: 10 })) });
   const offer = await call(staff, 'POST', `/projects/${p.id}/offers`, { lv_id: lvId, parts: [{ type: 'lv_generated' }] });
   await call(staff, 'POST', `/lvs/${lvId}/quick`, { items: [{ id: lv.positions[0].id, ek: 99 }] });

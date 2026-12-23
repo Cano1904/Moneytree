@@ -61,6 +61,26 @@ Beim ersten Aufruf richtet die erste Person das **Firmenkonto** ein und wird Adm
 * **Schnellerfassung**: EK eintippen, *Enter* springt zur nächsten Position; eine ganze Preisspalte aus Excel lässt sich mit *Strg+V* einfügen. Je Position kann ein **Text im Angebot** hinterlegt werden (z. B. „Angeboten: Fabrikat …“), der im Angebots-PDF unter der Position erscheint.
 * Jedes Projekt hat einen **verantwortlichen Mitarbeiter**. Standardbereich ist GaLaBau; der Hochbau-Modus lässt sich in den Einstellungen zuschalten.
 
+## Außendienst und Innendienst: Übergaben
+
+Der Außendienst tippt auf **Ans Büro** und schickt Foto, Sprachnachricht, Datei oder kurzen Text; Kunde, Aufgabe und Termin sind freiwillig. Der Innendienst sieht das unter *Übergaben*, übernimmt, fragt zurück oder macht mit **LV daraus machen** ein LV mit eingelesenen Positionen. Fotos und Notiz liegen danach beim LV, der Außendienst sieht den Stand weiter mit. Neues erscheint beim Öffnen der App und alle zwei Minuten; Push-Mitteilungen gibt es nicht. Sprachaufnahmen brauchen HTTPS und die Mikrofon-Freigabe.
+
+## Kundenbereich
+
+Kunden registrieren sich selbst (*Ich kaufe Material ein*) oder über den Einladungslink aus ihrer Kundenakte.
+
+1. **LV prüfen**: Datei oder Foto hochladen, Liste eintippen oder Material aus Maßen berechnen. Fehlende Mengen werden markiert, nicht geraten.
+2. **Händler**: Der eigene Betrieb bekommt das LV direkt als Projekt. Andere Händler bekommen einen Link (`/angebot/…`) und tragen dort Preise ohne Konto ein. Mail oder WhatsApp verschickt der Kunde selbst.
+3. **Vergleich**: Preis je Position, fehlende Positionen, Fracht, günstigste Aufteilung, Rückfragen, Excel, Zusage.
+
+Einkaufspreise und Aufschläge verlassen den Betrieb nie; der Kunde sieht Preise erst nach *Für den Kunden freigeben* oder nach dem Senden.
+
+## Auftragsbörse
+
+Kunden stellen Bauaufträge, Dienstleistungen oder Materialbedarf öffentlich ein (`/boerse`, ohne Anmeldung lesbar). Sichtbar sind Titel, PLZ/Ort, Beschreibung und Positionen. Name, Kontakt und genaue Baustelle erfährt nur der Betrieb mit der Zusage sowie der eigene Betrieb, wenn er die Anfrage übernimmt. Jeder Betrieb kann bieten, seine Angaben prüft niemand. Einträge lassen sich melden, der Admin kann sie sperren.
+
+Beides lässt sich unter *Einstellungen → Kundenbereich und Auftragsbörse* abschalten. Vor einem öffentlichen Betrieb gehören Impressum, Datenschutzerklärung und Nutzungsbedingungen dazu.
+
 ## iPhone-App
 
 Emca ist als **installierbare Web-App (PWA)** gebaut – kein App Store, kein Mac nötig:
@@ -131,5 +151,5 @@ Sicherung: **Einstellungen → Datenbank-Backup**; Dokumente liegen unter `DATA_
 ## Testversion ohne Server
 
 `npm run build:test` baut nach `dist-test/` eine Fassung, die komplett im Browser läuft (Ordner `testversion/`):
-gleiche Oberfläche und gleicher Servercode, Daten liegen nur im jeweiligen Browser. Ohne Login, Team und KI –
+gleiche Oberfläche und gleicher Servercode, Daten liegen nur im jeweiligen Browser. Ohne Login, Team und KI; oben wechselt man zwischen Büro, Außendienst und Kunde –
 nur zum Ausprobieren, nicht für den Betrieb.

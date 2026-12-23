@@ -16,6 +16,7 @@ function Row({ q }) {
       : q.status === 'beendet' ? { text: 'Ohne Auftrag beendet', to: '?schritt=vergleich' }
         : q.unread ? { text: pl(q.unread, 'neue Nachricht', 'neue Nachrichten'), you: true, to: '?schritt=haendler' }
           : q.submitted ? { text: q.waiting ? `${q.submitted} von ${q.dealers} Angeboten da` : 'Alle Angebote da – jetzt vergleichen', you: q.fresh > 0 || !q.waiting, to: '?schritt=vergleich' }
+            : q.public_code && !q.public_blocked && !q.waiting ? { text: 'Öffentlich ausgeschrieben, noch kein Angebot', to: '?schritt=haendler' }
             : { text: q.waiting ? `Wartet auf ${pl(q.waiting, 'Händler', 'Händler')}` : 'Alle Händler haben abgesagt', you: !q.waiting, to: '?schritt=haendler' };
   return (
     <Link to={`/lv/${q.id}${step.to}`} className={`preq ${step.you ? 'you' : ''}`}>
@@ -45,7 +46,7 @@ export default function Home({ user, onFile }) {
           <h1>{over ? 'Datei loslassen' : data.requests.length ? `Hallo ${user.name.split(' ')[0]}` : 'Ein LV, alle Händlerpreise nebeneinander'}</h1>
           <p>{data.requests.length ? 'Neues Material nötig? LV hochladen und Preise vergleichen.' : 'LV hochladen, an Händler schicken und das beste Angebot auswählen.'}</p>
         </div>
-        <Link className="btn primary big-hero" to="/neu"><Icon name="upload" /> LV hochladen</Link>
+        <div className="row"><Link className="btn big-hero" to="/neu?art=auftrag">Auftrag ausschreiben</Link><Link className="btn primary big-hero" to="/neu"><Icon name="upload" /> LV hochladen</Link></div>
       </div>
       {!data.requests.length ? (
         <ol className="psteps">

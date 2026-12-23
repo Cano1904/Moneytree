@@ -16,6 +16,7 @@ import { compareBids, knownPrices } from '../../shared/compare.js';
 import { classify } from '../../shared/groups.js';
 import { normalizeUnit } from '../../shared/format.js';
 import { parseList } from '../../shared/listParser.js';
+import { TENDER_KIND } from '../../shared/tender.js';
 
 const AI_PER_CUSTOMER = 10, AI_PER_DAY = 60; // KI-Auswertungen laufen über den Zugang des Händlers
 const MAX_POSITIONS = 3000;
@@ -48,16 +49,17 @@ function bidView(b) {
   const status = bidStatus(b);
   const messages = messagesOf(b.id);
   return {
-    id: b.id, dealer_id: b.dealer_id, is_house: Boolean(b.is_house), name: b.name, email: b.email, phone: b.phone, contact: b.contact, token: b.token, status, created_at: b.created_at, viewed_at: b.viewed_at,
+    id: b.id, dealer_id: b.dealer_id, is_house: Boolean(b.is_house), is_public: Boolean(b.is_public), name: b.name, email: b.email, phone: b.phone, contact: b.contact, token: b.is_public ? null : b.token, status, created_at: b.created_at, viewed_at: b.viewed_at,
     messages, unread: messages.filter((m) => m.sender === 'haendler' && m.id > b.customer_seen_msg).length,
     ...(status === 'abgegeben' ? { freight: b.freight, extra_net: b.extra_net, delivery_time: b.delivery_time, valid_until: b.valid_until, note: b.note, submitted_at: b.submitted_at, has_pdf: Boolean(b.offer_document_id), items: itemsOf(b.id) } : status === 'abgesagt' ? { note: b.note } : {}),
   };
 }
-const bidsOf = (id) => all('SELECT * FROM portal_bids WHERE request_id = ? ORDER BY is_house DESC, id', id).map(bidView);
+// Bewerber aus der Auftragsbörse erscheinen erst, wenn sie ein Angebot abgegeben oder etwas gefragt haben
+const bidsOf = (id) => all('SELECT * FROM portal_bids WHERE request_id = ? ORDER BY is_house DESC, id', id).map(bidView).filter((b) => !b.is_public || b.status === 'abgegeben' || b.messages.length);
 
 function detail(req, id) {
   const q = ownRequest(req, id);
-  const { file_path: file, meta, ...rest } = q;
+  const { file_path: file, meta, public_reports: _reports, ...rest } = q;
   const positions = portalPositions(q.id).map(({ layout, request_id: _r, ...p }) => p);
   const history = all(`SELECT p.short_text text, p.unit, i.price, b.submitted_at date FROM portal_bid_items i JOIN portal_bids b ON b.id = i.bid_id JOIN portal_positions p ON p.id = i.position_id JOIN portal_requests r ON r.id = b.request_id
     WHERE r.user_id = ? AND r.id != ? AND b.status = 'abgegeben' AND i.price IS NOT NULL ORDER BY b.submitted_at DESC LIMIT 3000`, req.user.id, q.id);
@@ -66,7 +68,7 @@ function detail(req, id) {
 
 // ---------- Übersicht & Konto ----------
 r.get('/overview', (req, res) => {
-  const list = all('SELECT id, name, site, status, deadline, awarded_bid_id, created_at, updated_at, seen_at FROM portal_requests WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT 200', req.user.id);
+  const list = all('SELECT id, name, site, status, deadline, awarded_bid_id, created_at, updated_at, seen_at, public_code, public_blocked FROM portal_requests WHERE user_id = ? ORDER BY updated_at DESC, id DESC LIMIT 200', req.user.id);
   for (const q of list) {
     q.positions = get("SELECT COUNT(*) n FROM portal_positions WHERE request_id = ? AND pos_type != 'T'", q.id).n;
     const bids = bidsOf(q.id);
@@ -94,7 +96,7 @@ r.patch('/me', (req, res) => {
 r.delete('/me', (req, res) => {
   if (!verifyPassword(String(req.body?.password || ''), req.user.password_hash)) throw bad('Passwort ist falsch');
   const files = all('SELECT file_path FROM portal_requests WHERE user_id = ?', req.user.id).map((x) => x.file_path);
-  tx(() => { run('UPDATE customers SET portal_user_id = NULL WHERE portal_user_id = ?', req.user.id); run('DELETE FROM users WHERE id = ?', req.user.id); });
+  tx(() => { run('UPDATE customers SET portal_user_id = NULL WHERE portal_user_id = ?', req.user.id); run('UPDATE portal_bids SET bidder_user_id = NULL WHERE bidder_user_id = ?', req.user.id); run('DELETE FROM users WHERE id = ?', req.user.id); });
   files.forEach(dropPortalFile);
   res.json({ ok: true });
 });
@@ -107,6 +109,9 @@ r.post('/requests', upload.single('file'), async (req, res) => {
   const text = String(b.text || '').slice(0, 100000);
   const base = { user_id: req.user.id, name: txt(b.name, 200) || 'Neues LV', site: txt(b.site), status: 'entwurf' };
   let result = { positions: [], info: {}, format: 'manuell' };
+  // Auftrag ohne LV: eine Pauschalposition mit der Beschreibung (ohne den internen Namen, der Privates verraten kann)
+  const job = String(b.job || '').trim().slice(0, 10000);
+  if (job) result.positions = [{ oz: '0010', short_text: 'Leistung komplett wie beschrieben', long_text: job, qty: 1, unit: 'psch', pos_type: 'N', group_name: null }];
   const warnings = [];
   if (req.file || text.trim()) {
     const wanted = aiStatus().enabled;
@@ -162,6 +167,27 @@ r.get('/requests/:id/file', (req, res) => {
   if (!q.file_path) throw new HttpError(404, 'Keine Datei vorhanden');
   sendFile(res, readPortalFile(q.file_path), q.file_name, q.file_mime);
 });
+
+// ---------- Auftragsbörse: öffentlich einstellen / zurückziehen ----------
+r.post('/requests/:id/publish', (req, res) => {
+  const q = open(ownRequest(req));
+  const b = req.body || {};
+  if (q.public_blocked) throw bad('Diese Ausschreibung wurde vom Betreiber gesperrt');
+  if (!get("SELECT id FROM portal_positions WHERE request_id = ? AND pos_type != 'T' LIMIT 1", q.id)) throw bad('Das LV hat noch keine Positionen');
+  if (!TENDER_KIND[b.kind]) throw bad('Bitte auswählen, was Sie suchen');
+  const set = { public_kind: b.kind, public_title: txt(b.title, 160), public_region: txt(b.region, 120), public_text: txt(b.text, 5000), public_file: b.show_file && q.file_path ? 1 : 0, deadline: isoDate(b.deadline) };
+  if (!set.public_title || !set.public_region) throw bad('Bitte Titel und Ort angeben');
+  if (!set.deadline || set.deadline < todayIso() || set.deadline > todayIso(120)) throw bad('Bitte eine Frist innerhalb der nächsten vier Monate angeben');
+  update('portal_requests', q.id, { ...set, status: 'angefragt', public_code: q.public_code || crypto.randomBytes(9).toString('base64url'), published_at: q.published_at || new Date().toISOString() });
+  audit({ userId: req.user.id, entity: 'portal', entityId: q.id, action: 'Öffentlich ausgeschrieben' });
+  res.json(detail(req, q.id));
+});
+/** Aus der Börse nehmen. Schon begonnene Angebote bleiben gültig. */
+r.post('/requests/:id/unpublish', (req, res) => { const q = ownRequest(req); update('portal_requests', q.id, { public_code: null, published_at: null }); res.json(detail(req, q.id)); });
+/** Eigene Angebote in der Auftragsbörse (viele Kunden sind selbst Betriebe). */
+r.get('/my-bids', (req, res) => res.json(all(`SELECT b.token, b.status, b.submitted_at, q.public_title title, q.public_region region, q.status request_status, q.awarded_bid_id = b.id won,
+    (SELECT COUNT(*) FROM portal_messages m WHERE m.bid_id = b.id AND m.sender = 'kunde' AND m.id > b.dealer_seen_msg) unread
+  FROM portal_bids b JOIN portal_requests q ON q.id = b.request_id WHERE b.bidder_user_id = ? ORDER BY b.id DESC LIMIT 200`, req.user.id)));
 
 // ---------- Positionen ----------
 const posInput = (b) => {
@@ -240,7 +266,7 @@ r.post('/requests/:id/send', (req, res) => {
   const fresh = chosen.filter((d) => !have.some((h) => h.dealer_id === d.id));
   const house = Boolean(b.house) && !have.some((h) => h.is_house);
   if (!fresh.length && !house) throw bad('Bitte mindestens einen neuen Händler auswählen');
-  if (have.length + fresh.length > 30) throw bad('Höchstens 30 Händler je Anfrage');
+  if (all('SELECT id FROM portal_bids WHERE request_id = ? AND is_public = 0', q.id).length + fresh.length > 30) throw bad('Höchstens 30 Händler je Anfrage');
   tx(() => {
     update('portal_requests', q.id, { ...set, status: 'angefragt' });
     for (const d of fresh) insert('portal_bids', { request_id: q.id, dealer_id: d.id, name: d.name, email: d.email, phone: d.phone, contact: d.contact, token: crypto.randomBytes(24).toString('base64url') });
@@ -330,10 +356,15 @@ const byToken = (req) => {
 };
 function bidPage(b) {
   const q = get('SELECT * FROM portal_requests WHERE id = ?', b.request_id);
-  const u = get('SELECT name, company, email, phone FROM users WHERE id = ?', q.user_id);
+  const won = q.status === 'vergeben' && q.awarded_bid_id === b.id;
+  // Bewerber aus der Auftragsbörse kennt niemand: Name, Kontakt und genaue Adresse gibt es erst mit der Zusage
+  const hidden = Boolean(b.is_public) && !won;
+  const u = hidden ? null : get('SELECT name, company, email, phone FROM users WHERE id = ?', q.user_id);
+  const file = Boolean(q.file_path) && (!hidden || Boolean(q.public_file));
   const messages = messagesOf(b.id);
   return {
-    request: { name: q.name, site: q.site, note: q.note, deadline: q.deadline, desired_date: q.desired_date, has_file: Boolean(q.file_path), file_name: q.file_name },
+    request: { name: hidden ? q.public_title : q.name, site: hidden ? q.public_region : q.site, note: b.is_public ? q.public_text : q.note, deadline: q.deadline, desired_date: q.desired_date, has_file: file, file_name: file ? q.file_name : null },
+    is_public: Boolean(b.is_public),
     customer: u, dealer: b.name, status: bidStatus(b), open: q.status === 'angefragt',
     result: q.status === 'vergeben' ? (q.awarded_bid_id === b.id ? 'zusage' : 'absage') : q.status === 'beendet' ? 'beendet' : null,
     bid: { freight: b.freight, delivery_time: b.delivery_time, valid_until: b.valid_until, note: b.note, submitted_at: b.submitted_at },
@@ -382,7 +413,8 @@ publicBids.post('/public/bid/:token/messages', (req, res) => {
 });
 publicBids.post('/public/bid/:token/seen', (req, res) => { const b = byToken(req); run('UPDATE portal_bids SET dealer_seen_msg = COALESCE((SELECT MAX(id) FROM portal_messages WHERE bid_id = ?), 0) WHERE id = ?', b.id, b.id); res.json({ ok: true }); });
 publicBids.get('/public/bid/:token/file', (req, res) => {
-  const q = get('SELECT * FROM portal_requests WHERE id = ?', byToken(req).request_id);
-  if (!q.file_path) throw new HttpError(404, 'Keine Datei vorhanden');
+  const b = byToken(req);
+  const q = get('SELECT * FROM portal_requests WHERE id = ?', b.request_id);
+  if (!bidPage(b).request.has_file) throw new HttpError(404, 'Keine Datei vorhanden');
   sendFile(res, readPortalFile(q.file_path), q.file_name, q.file_mime);
 });

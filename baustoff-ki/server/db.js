@@ -110,7 +110,7 @@ export function insert(table, obj) {
 export function update(table, id, obj, allowed) {
   const keys = Object.keys(obj).filter((k) => obj[k] !== undefined && (!allowed || allowed.includes(k)));
   if (!keys.length) return 0;
-  const touch = ['projects', 'lvs', 'lv_positions', 'supplier_requests', 'plans', 'knowledge', 'portal_requests'].includes(table) ? ', updated_at = CURRENT_TIMESTAMP' : '';
+  const touch = ['projects', 'lvs', 'lv_positions', 'supplier_requests', 'plans', 'knowledge', 'portal_requests', 'field_notes'].includes(table) ? ', updated_at = CURRENT_TIMESTAMP' : '';
   return run(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')}${touch} WHERE id = ?`, ...keys.map((k) => enc(k, obj[k])), id).changes;
 }
 
@@ -176,6 +176,20 @@ addColumn('customers', 'portal_invite', 'TEXT');
 addColumn('projects', 'source', 'TEXT');
 addColumn('lv_positions', 'portal_position_id', 'INTEGER');
 addColumn('offers', 'portal_prices', 'TEXT');
+// Auftragsbörse: Kunde stellt ein LV oder einen Auftrag öffentlich ein. Nur die public_*-Felder sind für jeden sichtbar.
+for (const [c, t] of [['public_code', 'TEXT'], ['public_kind', 'TEXT'], ['public_title', 'TEXT'], ['public_region', 'TEXT'], ['public_text', 'TEXT'], ['public_file', 'INTEGER DEFAULT 0'], ['published_at', 'TEXT'], ['public_blocked', 'INTEGER DEFAULT 0'], ['public_reports', 'TEXT']]) addColumn('portal_requests', c, t);
+addColumn('portal_bids', 'is_public', 'INTEGER DEFAULT 0');
+addColumn('portal_bids', 'bidder_user_id', 'INTEGER');
+// Übergaben: Außendienst meldet von unterwegs, Innendienst arbeitet ab
+db.exec(`
+CREATE UNIQUE INDEX IF NOT EXISTS ux_preq_public ON portal_requests(public_code) WHERE public_code IS NOT NULL;
+CREATE TABLE IF NOT EXISTS field_notes (
+  id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE SET NULL, customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL, customer_name TEXT, topic TEXT NOT NULL, text TEXT, due_date TEXT,
+  status TEXT NOT NULL DEFAULT 'offen', assignee_id INTEGER REFERENCES users(id) ON DELETE SET NULL, project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+  author_seen INTEGER DEFAULT 0, office_seen INTEGER DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP, done_at TEXT);
+CREATE TABLE IF NOT EXISTS field_note_files (note_id INTEGER NOT NULL REFERENCES field_notes(id) ON DELETE CASCADE, document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, PRIMARY KEY (note_id, document_id));
+CREATE TABLE IF NOT EXISTS field_messages (id INTEGER PRIMARY KEY, note_id INTEGER NOT NULL REFERENCES field_notes(id) ON DELETE CASCADE, user_id INTEGER, text TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+`);
 db.exec(`CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at TEXT DEFAULT CURRENT_TIMESTAMP, expires_at TEXT NOT NULL, user_agent TEXT);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE email IS NOT NULL;`);
 // Alte Platzhalter-Benutzer ohne Passwort können sich nicht anmelden und werden deaktiviert

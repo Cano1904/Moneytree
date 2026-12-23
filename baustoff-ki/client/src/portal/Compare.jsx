@@ -29,7 +29,7 @@ export default function Compare({ q, setData, go, run, copy }) {
   const today = new Date().toISOString().slice(0, 10);
   const award = async (t) => {
     const b = by[t.id];
-    const text = [`${fmtEUR(t.sum)} netto.`, t.missing && `${pl(t.missing, 'Position hat', 'Positionen haben')} bei diesem Händler keinen Preis.`, b.valid_until && b.valid_until < today && 'Das Angebot ist nicht mehr gültig, bitte vorher nachfragen.', 'Alle anderen Händler sehen danach, dass anders entschieden wurde.'].filter(Boolean).join('\n');
+    const text = [`${fmtEUR(t.sum)} netto.`, t.missing && `${pl(t.missing, 'Position hat', 'Positionen haben')} bei diesem Händler keinen Preis.`, b.valid_until && b.valid_until < today && 'Das Angebot ist nicht mehr gültig, bitte vorher nachfragen.', b.is_public && 'Der Betrieb kommt aus der Auftragsbörse und bekommt mit der Zusage Ihre Kontaktdaten. Seine Angaben hat niemand geprüft.', 'Alle anderen Händler sehen danach, dass anders entschieden wurde.'].filter(Boolean).join('\n');
     if (!(await ask({ title: `${b.name} zusagen?`, text, ok: 'Zusagen' }))) return;
     const r = await run(() => api.post(`/portal/requests/${q.id}/award`, { bid_id: t.id }), 'Zusage gespeichert');
     if (r) { setData(r); window.scrollTo(0, 0); }
@@ -49,7 +49,7 @@ export default function Compare({ q, setData, go, run, copy }) {
           const diff = best && t.complete && t.id !== best.id ? t.sum - best.sum : null;
           return (
             <section key={t.id} className={`card pcard ${t.id === c.best && bids.length > 1 ? 'best' : ''} ${t.id === q.awarded_bid_id ? 'won' : ''}`}>
-              <div className="row between"><h2>{b.name}</h2>{b.has_pdf && <button className="btn sm ghost" onClick={() => run(() => download(`/portal/bids/${b.id}/pdf`, 'Angebot.pdf'))}><Icon name="download" size={15} /> PDF</button>}</div>
+              <div className="row between"><h2>{b.name}{b.is_public && <small className="muted"> Auftragsbörse</small>}</h2>{b.has_pdf && <button className="btn sm ghost" onClick={() => run(() => download(`/portal/bids/${b.id}/pdf`, 'Angebot.pdf'))}><Icon name="download" size={15} /> PDF</button>}</div>
               <div className="offersum">{fmtEUR(t.sum)}</div>
               <div className={`pverdict ${t.id === c.best && bids.length > 1 ? 'good' : !t.complete ? 'bad' : ''}`}>{!t.complete ? `unvollständig: ${pl(t.missing, 'Preis fehlt', 'Preise fehlen')}` : t.id === c.best && bids.length > 1 ? 'günstigstes vollständiges Angebot' : diff !== null ? `${fmtEUR(diff)} teurer (${fmtNum((diff / best.sum) * 100, 0)} %)` : 'vollständig'}</div>
               <dl>

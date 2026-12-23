@@ -13,6 +13,7 @@ import { analyzePlan } from '../services/planAi.js';
 import { analyzeLv } from '../services/lvImport.js';
 import { checkLv } from '../services/plausibility.js';
 import { mimeFor } from '../services/extract.js';
+import { fieldCounts } from './field.js';
 import { STUCK_DAYS, FINAL_STATUS, PHASES, nextStep, phaseOf } from '../../shared/status.js';
 import { classify } from '../../shared/groups.js';
 import { slug } from '../../shared/format.js';
@@ -60,6 +61,7 @@ r.get('/dashboard', (req, res) => {
     openOffers,
     won: get("SELECT COUNT(*) n FROM projects WHERE status = 'auftrag' AND status_changed_at >= date('now','-90 day')").n,
     lost: get("SELECT COUNT(*) n FROM projects WHERE status = 'verloren' AND status_changed_at >= date('now','-90 day')").n,
+    field: fieldCounts(req.user.id),
     ai: aiStatus(),
   });
 });

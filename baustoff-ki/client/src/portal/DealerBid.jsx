@@ -1,13 +1,12 @@
 // Händler ohne Konto: Preise über den Link eintragen. Zwischenstände werden automatisch gespeichert.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { api, download } from '../api.js';
-import { Field, Modal, useAction, useToast } from '../components/ui.jsx';
+import { Field, Modal, copyText, useAction, useToast } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import Chat from './Chat.jsx';
 import { fmtDate, fmtEUR, fmtNum, fmtQty, parseNum } from '../../../shared/format.js';
 import { TEST } from '../testversion.js';
-import './portal.css';
 
 const show = (v) => (v === null || v === undefined ? '' : (Math.round(v * 100) === v * 100 ? v.toFixed(2) : String(v)).replace('.', ','));
 
@@ -15,6 +14,7 @@ export default function DealerBid() {
   const { token } = useParams();
   const url = `/public/bid/${token}`;
   const nav = useNavigate();
+  const { state } = useLocation();
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
   const [items, setItems] = useState({});
@@ -69,20 +69,21 @@ export default function DealerBid() {
     if (r) { take(r, true); window.scrollTo(0, 0); }
     return null;
   };
-  const u = d.customer, q = d.request;
+  const u = d.customer || { name: 'Auftraggeber' }, q = d.request; // in der Auftragsbörse bis zur Zusage unbekannt
   let last = null;
   return (
     <div className="portal dealer">
-      <header className="ptop"><span className="brand"><img className="brand-mark" src="/icon.svg" alt="" />Emca</span><span className="grow" />{TEST ? <button className="btn sm" onClick={() => nav(-1)}>Zurück zur Kundenseite</button> : <span className="muted small">Preisanfrage für {d.dealer}</span>}</header>
+      <header className="ptop"><span className="brand"><img className="brand-mark" src="/icon.svg" alt="" />Emca</span><span className="grow" />{TEST ? <button className="btn sm" onClick={() => (state?.neu ? nav('/boerse') : nav(-1))}>Zurück</button> : <span className="muted small">Preisanfrage für {d.dealer}</span>}</header>
       <main className="pmain">
-        <div className="phead"><div className="grow"><div className="muted">Preisanfrage von <b>{u.company || u.name}</b></div><h1>{q.name}</h1></div>{q.has_file && <button className="btn" onClick={() => run(() => download(`${url}/file`, q.file_name))}><Icon name="download" size={16} /> Original-LV</button>}</div>
+        <div className="phead"><div className="grow"><div className="muted">{d.is_public ? 'Auftragsbörse' : <>Preisanfrage von <b>{u.company || u.name}</b></>}</div><h1>{q.name}</h1></div>{q.has_file && <button className="btn" onClick={() => run(() => download(`${url}/file`, q.file_name))}><Icon name="download" size={16} /> Original-LV</button>}</div>
         <div className="card pinfo">
           <dl>
             {q.deadline && <><dt>Preise bis</dt><dd>{fmtDate(q.deadline)}</dd></>}{q.desired_date && <><dt>Lieferung ab</dt><dd>{fmtDate(q.desired_date)}</dd></>}{q.site && <><dt>Baustelle</dt><dd>{q.site}</dd></>}
-            <dt>Ansprechpartner</dt><dd>{u.name}{u.phone && <> · <a href={`tel:${u.phone}`}>{u.phone}</a></>} · <a href={`mailto:${u.email}`}>{u.email}</a></dd>
+            <dt>Ansprechpartner</dt><dd>{d.customer ? <>{u.name}{u.phone && <> · <a href={`tel:${u.phone}`}>{u.phone}</a></>} · <a href={`mailto:${u.email}`}>{u.email}</a></> : 'erfahren Sie mit der Zusage, Rückfragen gehen über Emca'}</dd>
           </dl>
           {q.note && <p className="notetext">{q.note}</p>}
         </div>
+        {d.is_public && d.open && !TEST && <div className="callout amber row between"><span><b>Diesen Link aufheben.</b> Nur darüber kommen Sie wieder zu Ihrem Angebot, zu Rückfragen und zur Zusage.</span><span className="row"><button className="btn sm" onClick={async () => { if (await copyText(location.href)) toast('Link kopiert', 'ok'); }}>Kopieren</button><a className="btn sm" href={`mailto:?subject=${encodeURIComponent(`Mein Angebot: ${q.name}`)}&body=${encodeURIComponent(location.href)}`}>An mich mailen</a></span></div>}
         {d.result === 'zusage' && <div className="callout good big"><Icon name="check" /> <span><b>Sie haben den Zuschlag.</b> Bitte stimmen Sie Lieferung und Rechnung direkt mit {u.name} ab.</span></div>}
         {d.result === 'absage' && <div className="callout big">Der Kunde hat sich für ein anderes Angebot entschieden. Danke für Ihre Preise.</div>}
         {d.result === 'beendet' && <div className="callout big">Die Anfrage wurde ohne Auftrag beendet.</div>}

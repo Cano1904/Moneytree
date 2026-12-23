@@ -144,7 +144,7 @@ export default function LvWorkspace({ lvId, onChange, onDeleted, onUploadMore, o
           {(lv.issues || []).length > 0 && <button className="pill" onClick={() => setDialog('hinweise')}><Icon name="info" size={14} /> {lv.issues.length} {lv.issues.length === 1 ? 'Hinweis' : 'Hinweise'}</button>}
         </div>
         <span className="grow" />
-        {openHints.length > 0 && <button className="btn sm soft" onClick={() => setDialog('preise')}><Icon name="bolt" size={15} /> {openHints.length} bekannte {openHints.length === 1 ? 'Preis' : 'Preise'} übernehmen</button>}
+        {openHints.length > 0 && <button className="btn sm soft" onClick={() => setDialog('preise')}><Icon name="bolt" size={15} /> {openHints.length} {openHints.length === 1 ? 'bekannten Preis' : 'bekannte Preise'} übernehmen</button>}
         {totals.missing > 0 && <button className="btn sm" onClick={onSupplier}><Icon name="mail" size={15} /> Fehlende anfragen</button>}
         {positions.length > 8 && <input className="lvsearch" type="search" placeholder="Position suchen" value={q} onChange={(e) => setQ(e.target.value)} />}
       </div>

@@ -6,6 +6,7 @@ import { Badge, Field, Menu, copyText, useAsk, useLoad, useToast } from '../comp
 import Icon from '../components/Icon.jsx';
 import { DealerForm } from './Dealers.jsx';
 import Chat from './Chat.jsx';
+import Publish from './Publish.jsx';
 import { BID_STATUS } from '../../../shared/compare.js';
 import { fmtDate } from '../../../shared/format.js';
 import { TEST } from '../testversion.js';
@@ -52,13 +53,13 @@ function BidCard({ q, b, setData, run }) {
     <div className="card pbid">
       <div className="row between">
         <div className="grow"><b>{b.name}</b> <Badge color={st.color}>{st.label}</Badge>
-          <div className="muted small">{b.is_house ? 'direkt in Emca zugestellt' : b.status === 'offen' ? 'Bitte noch den Link schicken' : b.status === 'abgegeben' ? `abgegeben am ${fmtDate(b.submitted_at)}` : [b.contact, b.phone || b.email].filter(Boolean).join(' · ')}</div>
+          <div className="muted small">{b.is_house ? 'direkt in Emca zugestellt' : b.is_public ? `aus der Auftragsbörse, Angaben nicht geprüft · ${[b.contact, b.phone, b.email].filter(Boolean).join(' · ')}` : b.status === 'offen' ? 'Bitte noch den Link schicken' : b.status === 'abgegeben' ? `abgegeben am ${fmtDate(b.submitted_at)}` : [b.contact, b.phone || b.email].filter(Boolean).join(' · ')}</div>
           {b.status === 'abgesagt' && b.note && <div className="small">„{b.note}“</div>}
         </div>
         <div className="row">
-          {!b.is_house && !closed && ['offen', 'angesehen'].includes(b.status) && <LinkActions q={q} b={b} />}
+          {!b.is_house && !b.is_public && !closed && ['offen', 'angesehen'].includes(b.status) && <LinkActions q={q} b={b} />}
           <button className={`btn sm ${b.unread ? 'soft' : ''}`} aria-expanded={chat} onClick={toggle}>Rückfragen{b.messages.length > 0 && ` (${b.messages.length})`}{b.unread > 0 && <b className="cnt">{b.unread}</b>}</button>
-          {!b.is_house && !closed && b.status !== 'abgegeben' && <button className="btn sm ghost" aria-label={`${b.name} entfernen`} onClick={async () => { if (await ask({ title: `${b.name} entfernen?`, text: 'Der verschickte Link funktioniert danach nicht mehr.', ok: 'Entfernen', danger: true })) { const r = await run(() => api.del(`/portal/bids/${b.id}`)); if (r) setData(r); } }}><Icon name="x" size={16} /></button>}
+          {!b.is_house && !b.is_public && !closed && b.status !== 'abgegeben' && <button className="btn sm ghost" aria-label={`${b.name} entfernen`} onClick={async () => { if (await ask({ title: `${b.name} entfernen?`, text: 'Der verschickte Link funktioniert danach nicht mehr.', ok: 'Entfernen', danger: true })) { const r = await run(() => api.del(`/portal/bids/${b.id}`)); if (r) setData(r); } }}><Icon name="x" size={16} /></button>}
         </div>
       </div>
       {chat && <Chat messages={b.messages} me="kunde" other={b.name} onSend={async (text) => { const r = await run(() => api.post(`/portal/bids/${b.id}/messages`, { text })); if (r) setData(r); return r; }} />}
@@ -117,11 +118,12 @@ function Choose({ q, setData, run, onDone }) {
 export default function Send({ q, setData, run }) {
   const [more, setMore] = useState(false);
   const closed = ['vergeben', 'beendet'].includes(q.status);
-  if (q.status === 'entwurf') return <Choose q={q} setData={setData} run={run} />;
-  const todo = q.bids.filter((b) => !b.is_house && b.status === 'offen').length;
+  if (q.status === 'entwurf') return <div className="stack"><Choose q={q} setData={setData} run={run} /><Publish q={q} setData={setData} /></div>;
+  const todo = q.bids.filter((b) => !b.is_house && !b.is_public && b.status === 'offen').length;
   return (
     <div className="stack">
       {todo > 0 && !closed && !TEST && <div className="callout amber"><b>{todo === 1 ? 'Ein Händler braucht noch Ihren Link.' : `${todo} Händler brauchen noch Ihren Link.`}</b> Emca verschickt nichts ohne Sie: Mail oder WhatsApp öffnen sich fertig ausgefüllt, Sie drücken nur noch auf Senden.</div>}
+      {!closed && <Publish q={q} setData={setData} />}
       <div>{q.bids.map((b) => <BidCard key={b.id} q={q} b={b} setData={setData} run={run} />)}</div>
       {!closed && (more ? <Choose q={q} setData={setData} run={run} onDone={() => setMore(false)} /> : <div><button className="btn" onClick={() => setMore(true)}><Icon name="plus" size={16} /> Weitere Händler anfragen</button></div>)}
     </div>

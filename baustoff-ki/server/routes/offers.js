@@ -98,6 +98,7 @@ r.post('/offers/:id/sent', (req, res) => {
   const o = must(get('SELECT * FROM offers WHERE id = ?', req.params.id), 'Angebot');
   const s = getSettings();
   const days = Number(req.body.followup_days ?? s.followup_days) || 7;
+  if (req.body.portal && !JSON.parse(o.portal_prices || '{}').items?.some((i) => i.price > 0)) throw bad('In diesem Angebot steht noch kein Preis. Bitte erst Preise eintragen und das Angebot neu erstellen.');
   tx(() => {
     update('offers', o.id, { status: 'versendet', sent_at: new Date().toISOString(), mail_subject: req.body.subject ?? o.mail_subject, mail_body: req.body.body ?? o.mail_body });
     insert('followups', { project_id: o.project_id, offer_id: o.id, due_date: todayIso(days), note: `Nachfassen Angebot ${o.number}` });

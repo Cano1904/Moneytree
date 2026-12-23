@@ -4,6 +4,7 @@ import { BrowserRouter } from 'react-router-dom';
 import App from './App.jsx';
 import { DialogProvider, ToastProvider } from './components/ui.jsx';
 import './styles.css';
+import './portal/portal.css';
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>

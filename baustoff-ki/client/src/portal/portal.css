@@ -62,3 +62,13 @@
   .dpos { grid-template-columns: minmax(0, 1fr) 132px; gap: 4px 12px; padding: 13px 14px; } .dpos .ppos-oz { grid-column: 1; } .dpos .dqty { grid-column: 2; grid-row: 1; padding: 0; } .dpos .dsum { grid-column: 2; padding: 0; } .dprice input { min-height: 46px; font-size: 18px; } .dealer .g3 { grid-template-columns: 1fr; }
   .dbar { flex-wrap: wrap; padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px); } .dbar > .grow { flex: 1 1 100%; } .dbar .btn { flex: 1; justify-content: center; } .dealer .pmain { padding-bottom: 170px; }
 }
+
+/* Auftragsbörse */
+.preq.tender { align-items: flex-start; } .preq.tender > .grow span { display: block; } .preq.tender .icon { vertical-align: -2px; } .tender-text { color: var(--text); margin-top: 5px; display: -webkit-box !important; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 72ch; }
+.tender-left { font-weight: 600; white-space: nowrap; } .tender-left.late { color: var(--red); }
+.publish { gap: 16px; } .publish > .icon { color: var(--muted); }
+.portal-info dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 16px; } .portal-info dt { color: var(--muted); } .portal-info dd { margin: 0; }
+.phero .row .btn:not(.primary) { background: rgba(18, 23, 30, .45); border-color: rgba(255, 255, 255, .55); color: #fff; }
+@media (max-width: 760px) { .phero .row { width: 100%; } .publish > .row .btn { flex: 1; justify-content: center; } }
+@media (max-width: 760px) { .publish.row { display: grid; grid-template-columns: auto minmax(0, 1fr); } .publish > .icon { align-self: start; margin-top: 2px; } .publish > .btn, .publish > .row { grid-column: 1 / -1; justify-content: center; } .phero .row { flex-direction: column-reverse; } }
+@media (max-width: 760px) { .pnarrow .seg { grid-template-columns: 1fr 1fr; } a.card.show-mobile { display: flex; } }

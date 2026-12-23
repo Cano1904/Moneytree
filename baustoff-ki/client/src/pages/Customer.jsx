@@ -1,8 +1,10 @@
 // Kundenakte: alle LVs des Kunden – laufend, abgeschlossen (Auftrag), verloren – mit Umsatz
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Empty, Tabs, useLoad } from '../components/ui.jsx';
+import { Empty, Modal, Tabs, copyText, useAction, useLoad, useToast } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
+import { api } from '../api.js';
+import { TEST } from '../testversion.js';
 import { LvRow } from './Projects.jsx';
 import { useApp } from '../App.jsx';
 import { CustomerForm, custInitials } from './Customers.jsx';
@@ -16,6 +18,9 @@ export default function Customer() {
   const [chosen, setTab] = useState(null);
   const [edit, setEdit] = useState(false);
   const { openNewLv } = useApp();
+  const [invite, setInvite] = useState(null);
+  const [run] = useAction();
+  const toast = useToast();
   if (!c) return <div className="page muted">Lade …</div>;
   const count = (g) => c.projects.filter((p) => GROUP(p) === g).length;
   const tab = chosen || ['running', 'won', 'lost'].find(count) || 'running';
@@ -35,6 +40,7 @@ export default function Customer() {
           <div className="row">
             <button className="btn" onClick={() => setEdit(true)}><Icon name="edit" /> Bearbeiten</button>
             {c.phone && <a className="btn" href={`tel:${c.phone}`}><Icon name="phone" /> Anrufen</a>}
+            {!c.portal_user_id && !TEST && <button className="btn" onClick={async () => { const r = await run(() => api.post(`/customers/${id}/invite`)); if (r) setInvite(`${location.origin}/einladung/${r.code}`); }}><Icon name="send" /> Einladen</button>}
             <button className="btn primary" onClick={() => openNewLv({ customer: c })}><Icon name="plus" /> Neues LV</button>
           </div>
         </div>
@@ -54,6 +60,12 @@ export default function Customer() {
         )) : <Empty>{tab === 'running' ? 'Keine laufenden LVs.' : tab === 'won' ? 'Noch keine Aufträge mit diesem Kunden.' : 'Keine Einträge.'}</Empty>}
       </div>
       {c.notes && <div className="card"><h3>Notizen</h3><div style={{ whiteSpace: 'pre-wrap' }}>{c.notes}</div></div>}
+      {invite && (
+        <Modal title="Kunden einladen" onClose={() => setInvite(null)} footer={<><button className="btn" onClick={async () => { if (await copyText(invite)) toast('Link kopiert', 'ok'); }}>Link kopieren</button><a className="btn primary" href={`mailto:${encodeURIComponent(c.email || '')}?subject=${encodeURIComponent('Ihr Zugang zu Emca')}&body=${encodeURIComponent(`Guten Tag${c.contact ? ` ${c.contact}` : ''},\n\nüber diesen Link können Sie Ihre LVs direkt an uns schicken und Angebote vergleichen:\n${invite}\n\nFreundliche Grüße`)}`}><Icon name="mail" /> Mail vorbereiten</a></>}>
+          <p>Über diesen Link legt {c.contact || c.name} einen eigenen Zugang an. LVs aus dem Kundenportal landen dann direkt in dieser Kundenakte.</p>
+          <input readOnly value={invite} aria-label="Einladungslink" onFocus={(e) => e.target.select()} />
+        </Modal>
+      )}
       {edit && <CustomerForm customer={c} onClose={() => { setEdit(false); reload(); }} />}
     </div>
   );

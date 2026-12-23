@@ -71,6 +71,9 @@ const hits = new Map();
 const tooMany = (key, max) => { const h = hits.get(key); if (h && Date.now() >= h.until) hits.delete(key); return (hits.get(key)?.n || 0) >= max; };
 const count = (key) => { const h = hits.get(key) || { n: 0, until: Date.now() + 3600e3 }; h.n++; hits.set(key, h); };
 
+/** Bremse für öffentliche Formulare: höchstens max Aufrufe je Stunde und Schlüssel. */
+export const limitPerHour = (key, max) => { if (tooMany(key, max)) throw new HttpError(429, 'Zu viele Anfragen – bitte später erneut versuchen'); count(key); };
+
 // Nur Mitarbeiter zählen: Ein Kundenkonto darf nie dazu führen, dass jemand Administrator wird (oder nicht mehr werden kann)
 const hasAccounts = () => Boolean(get("SELECT id FROM users WHERE password_hash IS NOT NULL AND role != 'kunde' LIMIT 1"));
 

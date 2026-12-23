@@ -1,6 +1,6 @@
 // Login & Registrierung – eine Anmeldung für Kunden und Mitarbeiter, bei der Registrierung wählt man die Seite
 import { useEffect, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { api } from '../api.js';
 import Icon from '../components/Icon.jsx';
 
@@ -84,6 +84,7 @@ export default function Auth({ status, onDone }) {
             {register && status.portal && !status.firstUser && !invited && <button type="button" className="btn ghost" style={{ justifyContent: 'center' }} onClick={() => setSide(null)}>Andere Kontoart wählen</button>}
             {!register && <p className="muted small" style={{ textAlign: 'center' }}>Passwort vergessen? {company} kann ein neues für Sie setzen.</p>}
           </>}
+          {status.portal && !status.firstUser && !invite && <Link to="/boerse" className="authboerse"><Icon name="layers" /> <span>Auftragsbörse ohne Anmeldung ansehen</span> <Icon name="arrow" size={16} /></Link>}
         </form>
       </div>
     </div>

@@ -40,7 +40,7 @@ export default function OfferBuilder({ project, reload, goPrices, stale, setStat
           <div className="list" style={{ marginTop: 8 }}>{project.offers.slice(1).map((o) => <div key={o.id} className="row between"><span><b>{o.number}</b> · {fmtEUR(o.total_net)} <span className="muted small">{o.status === 'versendet' ? `gesendet ${fmtDate(o.sent_at)}` : `erstellt ${fmtDate(o.created_at)}`}</span></span><a className="btn sm" href={docUrl(o.document_id)} target="_blank" rel="noreferrer">Ansehen</a></div>)}</div>
         </details>
       )}
-      {mailFor && <OfferMail offerId={mailFor} onClose={() => { setMailFor(null); reload(); }} />}
+      {mailFor && <OfferMail offerId={mailFor} portal={project.source === 'portal'} onClose={() => { setMailFor(null); reload(); }} />}
     </div>
   );
 }
@@ -152,7 +152,7 @@ function Result({ project, reload, setStatus }) {
 }
 
 /** Angebot senden: Handy → Teilen-Menü mit PDF, PC → fertiger Mail-Entwurf. Versendet wird immer vom Benutzer selbst. */
-function OfferMail({ offerId, onClose }) {
+function OfferMail({ offerId, portal, onClose }) {
   const { data: o, reload } = useLoad(`/offers/${offerId}`, [offerId]);
   const [to, setTo] = useState('');
   const [days, setDays] = useState(7);
@@ -174,6 +174,8 @@ function OfferMail({ offerId, onClose }) {
   const eml = async () => { if (await run(() => download(`/offers/${offerId}/eml?to=${encodeURIComponent(to)}`, 'Angebot.eml'), 'Mail-Entwurf heruntergeladen – bitte öffnen und senden')) setOpened(true); };
   const useShare = isMobile && file;
   const confirmSent = async () => { const r = await run(() => api.post(`/offers/${offerId}/sent`, { followup_days: Number(days) || 7, to, subject: o.mail_subject, body: o.mail_body }), 'Als gesendet gespeichert – Emca erinnert ans Nachfassen'); if (r) onClose(); };
+  // Anfrage kam über das Kundenportal: Ein Klick genügt, eine Mail ist nicht nötig
+  const release = async () => { const r = await run(() => api.post(`/offers/${offerId}/sent`, { followup_days: Number(days) || 7, portal: true }), 'Der Kunde sieht Ihr Angebot jetzt in Emca'); if (r) onClose(); };
   return (
     <Modal title={`Angebot ${o.number} senden`} onClose={onClose} footer={isSent ? <button className="btn" onClick={onClose}>Schließen</button> : opened ? (
       <><span className="grow"><b>Haben Sie die Mail abgeschickt?</b></span><button className="btn" onClick={() => setOpened(false)}>Noch nicht</button><button className="btn success" disabled={busy} onClick={confirmSent}><Icon name="check" /> Ja, gesendet</button></>
@@ -181,6 +183,7 @@ function OfferMail({ offerId, onClose }) {
       <><button className="btn ghost" onClick={() => setOpened(true)}>Schon gesendet</button><span className="grow" /><button className="btn primary" disabled={busy} onClick={useShare ? share : eml}><Icon name="send" /> {useShare ? 'Mail mit PDF öffnen' : 'Mail-Entwurf mit PDF öffnen'}</button></>
     )}>
       <div className="stack">
+        {portal && !isSent && <div className="callout good row between"><span className="grow"><b>Der Kunde wartet in Emca auf Ihre Preise.</b> Mit der Freigabe sieht er Preise, Hinweise und PDF. Einkaufspreise und Aufschläge sieht er nicht.</span><button className="btn success" disabled={busy} onClick={release}><Icon name="check" /> Für den Kunden freigeben</button></div>}
         {isSent && <div className="callout good">Gesendet am {fmtDate(o.sent_at)}.</div>}
         <a className="filechip" href={docUrl(o.document_id)} target="_blank" rel="noreferrer"><Icon name="file" /><b className="grow">Angebot_{o.number}.pdf</b><span>Ansehen</span></a>
         <Field label="An"><input type="email" value={to} readOnly={isSent} onChange={(e) => setTo(e.target.value)} placeholder="E-Mail des Kunden" /></Field>

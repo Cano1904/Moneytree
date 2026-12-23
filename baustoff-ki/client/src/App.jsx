@@ -22,6 +22,9 @@ import Prices from './pages/Prices.jsx';
 import FollowUps from './pages/FollowUps.jsx';
 import Search from './pages/Search.jsx';
 import Settings from './pages/Settings.jsx';
+import FieldNotes from './pages/FieldNotes.jsx';
+import FieldNoteForm from './components/FieldNoteForm.jsx';
+import Tenders, { Tender } from './pages/Tenders.jsx';
 
 // Kundenbereich und Händlerseite nur bei Bedarf laden
 const PortalApp = lazy(() => import('./portal/PortalApp.jsx'));
@@ -51,19 +54,32 @@ export default function App() {
   useEffect(() => onAuthRequired(() => setAuth((a) => ({ ...(a || {}), user: null }))), []);
   if (/^\/angebot\/[^/]+$/.test(pathname)) return <Suspense fallback={<Splash />}><Routes><Route path="/angebot/:token" element={<DealerBid />} /></Routes></Suspense>;
   if (!auth) return <Splash />;
+  if (!auth.user && auth.portal && pathname.startsWith('/boerse')) return <Guest />;
   if (!auth.user) return <Auth status={auth} onDone={(user) => { if (/^\/(einladung|registrieren)/.test(pathname)) nav('/', { replace: true }); setAuth({ ...auth, user, firstUser: false }); }} />;
   const logout = async () => { await api.post('/auth/logout').catch(() => {}); nav('/'); setAuth({ ...auth, user: null }); };
   if (auth.user.role === 'kunde') return <Suspense fallback={<Splash />}><PortalApp user={auth.user} company={auth.company} onLogout={logout} onUser={(user) => setAuth({ ...auth, user })} /></Suspense>;
   return <Shell user={auth.user} onLogout={logout} />;
 }
 
+/** Auftragsbörse ohne Anmeldung. */
+function Guest() {
+  return (
+    <div className="portal">
+      <header className="ptop"><Link to="/boerse" className="brand"><img className="brand-mark" src="/icon.svg" alt="" />Emca</Link><span className="grow" /><Link to="/" className="btn">Anmelden</Link></header>
+      <main className="pmain"><Routes><Route path="/boerse" element={<Tenders />} /><Route path="/boerse/:code" element={<Tender />} /></Routes></main>
+    </div>
+  );
+}
+
 // Navigation: wenige Hauptpunkte, Verwandtes als Reiter darunter
 export const NAV = [
   { to: '/', icon: 'home', label: 'Übersicht' },
+  { to: '/uebergaben', icon: 'inbox', label: 'Übergaben', count: 'field' },
   { to: '/kunden', icon: 'users', label: 'Kunden' },
   { to: '/projekte', icon: 'folder', label: 'LVs', count: 'fu', sub: [['/projekte', 'Alle LVs'], ['/wiedervorlagen', 'Nachfassen', 'fu']] },
   { to: '/anfragen', icon: 'truck', label: 'Lieferanten', count: 'req', sub: [['/anfragen', 'Offene Anfragen', 'req'], ['/lieferanten', 'Lieferantenliste'], ['/preise', 'Einkaufspreise']] },
   { to: '/rechner', icon: 'calc', label: 'Material & Pläne', sub: [['/rechner', 'Material-Rechner'], ['/plan', 'Plan ausmessen'], ['/wissen', 'Produkte & Wissen']] },
+  { to: '/boerse', icon: 'layers', label: 'Auftragsbörse' },
   { to: '/einstellungen', icon: 'settings', label: 'Einstellungen' },
 ];
 const inSection = (n, path) => (n.to === '/' ? path === '/' : [n.to, ...(n.sub || []).map((s) => s[0])].some((p) => path === p || path.startsWith(`${p}/`)));
@@ -80,6 +96,8 @@ function Shell({ user, onLogout }) {
   const [theme, setTheme] = useState(ls.get('theme', 'light'));
   const [q, setQ] = useState('');
   const [newLv, setNewLv] = useState(null);
+  const [fieldNote, setFieldNote] = useState(null);
+  const [fieldTick, setFieldTick] = useState(0);
   const nav = useNavigate();
   const { pathname } = useLocation();
   const dash = useLoad('/dashboard');
@@ -90,16 +108,26 @@ function Shell({ user, onLogout }) {
   useEffect(() => { if (settings.data && !showHochbau && mode !== 'galabau') { setModeState('galabau'); ls.set('mode', 'galabau'); } }, [settings.data, showHochbau, mode]);
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
   const setMode = (m) => { setModeState(m); ls.set('mode', m); };
-  const counts = dash.data ? { req: dash.data.openRequests.filter((r) => r.waiting).length, fu: dash.data.followups.today.length + dash.data.followups.overdue.length } : {};
+  const counts = dash.data ? { req: dash.data.openRequests.filter((r) => r.waiting).length, fu: dash.data.followups.today.length + dash.data.followups.overdue.length, field: (user.role === 'aussendienst' ? 0 : dash.data.field.open) + dash.data.field.replies } : {};
+  // Neues vom Außendienst oder Büro ohne Neuladen anzeigen: beim Zurückkehren in die App und alle zwei Minuten
+  const { reload: reloadDash } = dash;
+  useEffect(() => {
+    const look = () => { if (document.visibilityState === 'visible') { reloadDash(); setFieldTick((n) => n + 1); } };
+    const t = setInterval(look, 120e3);
+    document.addEventListener('visibilitychange', look);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', look); };
+  }, [reloadDash]);
+  const outside = user.role === 'aussendienst';
+  const openFieldNote = useCallback((opts = {}) => setFieldNote(opts), []);
   /** „Neues LV“ von überall öffnen, optional direkt für einen Kunden oder mit abgelegter Datei. */
   const openNewLv = useCallback((opts = {}) => setNewLv(opts), []);
-  const ctx = { mode, setMode, user, isAdmin: user.role === 'admin', showHochbau, reloadSettings: settings.reload, refreshCounts: dash.reload, theme, setTheme, isMobile, counts, onLogout, openNewLv };
+  const ctx = { mode, setMode, user, isAdmin: user.role === 'admin', showHochbau, reloadSettings: settings.reload, refreshCounts: dash.reload, theme, setTheme, isMobile, counts, onLogout, openNewLv, openFieldNote, fieldTick };
   return (
     <AppCtx.Provider value={ctx}>
       <div className="app">
         <nav className="side" aria-label="Hauptmenü">
           <Link to="/" className="brand brand-light"><img className="brand-mark" src="/icon.svg" alt="" /><b>Emca</b></Link>
-          <button className="btn primary side-cta" onClick={() => openNewLv()} title="Neues LV"><Icon name="plus" /><span>Neues LV</span></button>
+          {outside ? <button className="btn primary side-cta" onClick={() => openFieldNote()} title="Ans Büro"><Icon name="send" /><span>Ans Büro</span></button> : <button className="btn primary side-cta" onClick={() => openNewLv()} title="Neues LV"><Icon name="plus" /><span>Neues LV</span></button>}
           {NAV.map((n) => <Link key={n.to} to={n.to} title={n.label} className={inSection(n, pathname) ? 'active' : ''}><Icon name={n.icon} /><span>{n.label}</span>{counts[n.count] ? <b className="cnt">{counts[n.count]}</b> : null}</Link>)}
           <div className="side-user">
             <span className="avatar">{initials(user.name)}</span>
@@ -121,6 +149,9 @@ function Shell({ user, onLogout }) {
           <SubNav counts={counts} />
           <Routes>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/uebergaben" element={<FieldNotes />} />
+            <Route path="/boerse" element={<Tenders role={user.role === 'admin' ? 'team-admin' : 'team'} />} />
+            <Route path="/boerse/:code" element={<Tender role="team" user={user} />} />
             <Route path="/kunden" element={<Customers />} />
             <Route path="/kunden/:id" element={<Customer />} />
             <Route path="/projekte" element={<Projects />} />
@@ -143,11 +174,13 @@ function Shell({ user, onLogout }) {
           <nav className="bottomnav" aria-label="Hauptmenü">
             <NavLink to="/" end><Icon name="home" size={22} />Start</NavLink>
             <NavLink to="/kunden"><Icon name="users" size={22} />Kunden</NavLink>
-            <button className="bn-plus" onClick={() => openNewLv()} aria-label="Neues LV"><span><Icon name="plus" size={24} /></span>Neues LV</button>
-            <NavLink to="/projekte"><Icon name="folder" size={22} />LVs{counts.fu ? <b className="cnt">{counts.fu}</b> : null}</NavLink>
+            {outside ? <button className="bn-plus" onClick={() => openFieldNote()} aria-label="Ans Büro"><span><Icon name="send" size={22} /></span>Ans Büro</button>
+              : <button className="bn-plus" onClick={() => openNewLv()} aria-label="Neues LV"><span><Icon name="plus" size={24} /></span>Neues LV</button>}
+            <NavLink to="/uebergaben"><Icon name="inbox" size={22} />Übergaben{counts.field ? <b className="cnt">{counts.field}</b> : null}</NavLink>
             <NavLink to="/mehr"><Icon name="menu" size={22} />Mehr{counts.req ? <b className="cnt">{counts.req}</b> : null}</NavLink>
           </nav>
         )}
+        {fieldNote && <FieldNoteForm project={fieldNote.project} onClose={() => setFieldNote(null)} onDone={() => { setFieldTick((n) => n + 1); dash.reload(); }} />}
         {newLv && <NewLv customer={newLv.customer} file={newLv.file} onClose={() => setNewLv(null)} />}
       </div>
     </AppCtx.Provider>
