@@ -10,25 +10,27 @@ import { MODES } from '../../../shared/groups.js';
 const LINKS = [
   ['/projekte', 'folder', 'Alle LVs', 'Laufend und abgeschlossen'],
   ['/boerse', 'layers', 'Auftragsbörse', 'Öffentliche Anfragen übernehmen'],
+  ['/auftraege', 'truck', 'Aufträge', 'Bestellungen und Lieferungen', 'orders'],
   ['/wiedervorlagen', 'clock', 'Nachfassen', 'Angebote, die beim Kunden liegen', 'fu'],
   ['/anfragen', 'mail', 'Lieferantenanfragen', 'Wer muss noch Preise schicken?', 'req'],
-  ['/lieferanten', 'truck', 'Lieferanten', 'Anrufen, Kontakte, Preise'],
+  ['/lieferanten', 'box', 'Lieferanten', 'Anrufen, Kontakte, Preislisten'],
+  ['/auswertung', 'chart', 'Auswertung', 'Trefferquote, Umsatz, Kunden'],
   ['/rechner', 'calc', 'Material-Rechner', 'Pflaster, Terrasse, Schüttgut …'],
   ['/plan', 'ruler', 'Plan ausmessen', 'Foto oder PDF vom Plan, messen, Material'],
   ['/wissen', 'book', 'Produkte & Wissen', 'Alternativen, Erfahrungswerte'],
-  ['/preise', 'chart', 'Einkaufspreise', 'Was hat es zuletzt gekostet?'],
+  ['/preise', 'euro', 'Einkaufspreise', 'Was hat es zuletzt gekostet?'],
   ['/einstellungen', 'settings', 'Einstellungen', 'Firma, Kalkulation, Team'],
 ];
 
 export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
 export default function More() {
-  const { mode, setMode, user, showHochbau, theme, setTheme, onLogout, counts } = useApp();
+  const { mode, setMode, user, showHochbau, theme, setTheme, onLogout, counts, canEk } = useApp();
   return (
     <div className="page stack">
       <h1>Mehr</h1>
       <div className="card" style={{ padding: 0 }}>
-        {LINKS.map(([to, ico, t, s, c]) => (
+        {LINKS.filter(([to]) => canEk || !['/anfragen', '/preise', '/lieferanten'].includes(to)).map(([to, ico, t, s, c]) => (
           <Link key={to} to={to} className="menuitem"><span className="ico"><Icon name={ico} /></span><span className="grow"><b>{t}</b><div className="muted small">{s}</div></span>{counts[c] ? <span className="badge yellow">{counts[c]}</span> : null}<Icon name="arrow" size={16} className="muted" /></Link>
         ))}
       </div>

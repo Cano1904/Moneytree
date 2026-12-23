@@ -4,6 +4,7 @@ import { api } from '../api.js';
 import { Field, Modal, useAction } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 import { TEST } from '../testversion.js';
+import { PushToggle } from '../components/Bell.jsx';
 
 export default function Account({ user, company, onLogout, onUser }) {
   const [f, setF] = useState({ name: user.name, company: user.company || '', phone: user.phone || '' });
@@ -23,6 +24,7 @@ export default function Account({ user, company, onLogout, onUser }) {
         <div className="muted small">Händler sehen bei einer Anfrage Name, Firma, Telefon und Ihre E-Mail {user.email}.</div>
         <button className="btn primary" disabled={!dirty || busy || !f.name.trim()} onClick={async () => { const r = await run(() => api.patch('/portal/me', f), 'Gespeichert'); if (r) onUser({ ...user, ...f }); }}>Speichern</button>
       </div>
+      <PushToggle />
       {!TEST && <>
         <div className="card stack">
           <h2>Passwort ändern</h2>

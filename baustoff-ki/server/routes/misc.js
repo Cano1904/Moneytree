@@ -2,13 +2,13 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { db, all, get, insert, update, run, tx, audit, parseJsonCols, getSettings, setSettings, newRegistrationCode, DATA_DIR } from '../db.js';
-import { ROLES, requireAdmin, hashPassword, checkPassword } from '../auth.js';
+import { db, all, get, insert, update, run, tx, audit, parseJsonCols, getSettings, setSettings, newRegistrationCode, dataDir } from '../db.js';
+import { ROLES, requireAdmin, hashPassword, checkPassword, resetLink } from '../auth.js';
 import { saveDocument, readDocument, uid, must, bad, sendFile, todayIso, touchProject, lanAddresses, projectTotals, MISSING_SQL, WAITING_SQL } from '../util.js';
 import QRCode from 'qrcode';
 import { upload, fixName } from './projects.js';
 import { createLv } from './lv.js';
-import { aiStatus, aiText, AiError } from '../services/ai.js';
+import { aiJson, aiStatus, aiText, AiError, obj } from '../services/ai.js';
 import { analyzePlan } from '../services/planAi.js';
 import { analyzeLv } from '../services/lvImport.js';
 import { checkLv } from '../services/plausibility.js';
@@ -18,12 +18,22 @@ import { STUCK_DAYS, FINAL_STATUS, PHASES, nextStep, phaseOf } from '../../share
 import { classify } from '../../shared/groups.js';
 import { slug } from '../../shared/format.js';
 
+import { remind } from '../services/notify.js';
+import { mailReady, publicMailConfig, saveMailConfig, sendMail } from '../services/mailer.js';
+import { linkBase } from '../betriebe.js';
+import { onlyOwn, ownOnly, ownCustomers, ownProjects, seesEk } from '../rights.js';
+import { runningOrders } from './orders.js';
+import { slugNow } from '../db.js';
+import { TEST } from '../testversion.js';
+
 const r = Router();
 
 // ---------- Dashboard ----------
 r.get('/dashboard', (req, res) => {
   const today = todayIso();
-  const statusCounts = Object.fromEntries(all('SELECT status, COUNT(*) n FROM projects GROUP BY status').map((x) => [x.status, x.n]));
+  remind();
+  const own = ownProjects(req.user);
+  const statusCounts = Object.fromEntries(all(`SELECT status, COUNT(*) n FROM projects p WHERE ${own} GROUP BY status`).map((x) => [x.status, x.n]));
   const active = all(`SELECT p.id, p.name, p.number, p.status, p.status_changed_at, p.updated_at, p.mode, p.due_date, p.owner_id, p.source,
       (SELECT COUNT(*) FROM portal_messages m JOIN portal_bids b ON b.id = m.bid_id WHERE b.project_id = p.id AND m.sender = 'kunde' AND m.id > b.dealer_seen_msg) portal_unread, c.id customer_id, c.name customer_name, COALESCE(p.contact_phone, c.phone) phone,
       (SELECT COUNT(*) FROM supplier_requests r WHERE r.project_id = p.id AND ${WAITING_SQL}) open_requests,
@@ -33,7 +43,7 @@ r.get('/dashboard', (req, res) => {
       CAST(julianday('now') - julianday(p.status_changed_at) AS REAL) days_in_status,
       (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND ${MISSING_SQL}) missing_prices,
       (SELECT COUNT(*) FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND x.pos_type != 'T') positions
-    FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE p.status NOT IN (${FINAL_STATUS.map(() => '?').join(',')}) ORDER BY p.updated_at DESC`, ...FINAL_STATUS);
+    FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE p.status NOT IN (${FINAL_STATUS.map(() => '?').join(',')}) AND ${own} ORDER BY p.updated_at DESC`, ...FINAL_STATUS);
   // Arbeitsliste: je LV genau ein nächster Schritt, Dringendes zuerst
   const soon = todayIso(3);
   const todo = active.map((p) => {
@@ -50,18 +60,20 @@ r.get('/dashboard', (req, res) => {
   const openRequests = all(`SELECT r.id, r.status, r.sent_at, r.channel, r.project_id, (${WAITING_SQL}) waiting, s.name supplier_name, s.phone supplier_phone, p.name project_name,
       CAST(julianday('now') - julianday(COALESCE(r.sent_at, r.created_at)) AS REAL) age_days,
       (SELECT COUNT(*) FROM supplier_request_items i JOIN lv_positions x ON x.id = i.position_id WHERE i.request_id = r.id AND x.ek IS NULL) missing
-    FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id JOIN projects p ON p.id = r.project_id WHERE p.status NOT IN ('auftrag','verloren') AND r.status IN ('vorbereitet','angefragt','ausstehend','rueckfrage','preis_erhalten') ORDER BY r.status = 'rueckfrage' DESC, age_days DESC`);
-  const fu = (cond, ...p) => all(`SELECT f.*, p.name project_name, c.name customer_name, p.contact_phone, c.phone customer_phone FROM followups f JOIN projects p ON p.id = f.project_id LEFT JOIN customers c ON c.id = p.customer_id WHERE ${cond} ORDER BY f.due_date LIMIT 50`, ...p);
-  const openOffers = get(`SELECT COUNT(*) n, COALESCE(SUM(o.total_net),0) value FROM offers o JOIN projects p ON p.id = o.project_id WHERE o.status = 'versendet' AND p.status NOT IN ('auftrag','verloren') AND o.version = (SELECT MAX(version) FROM offers x WHERE x.project_id = o.project_id)`);
+    FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id JOIN projects p ON p.id = r.project_id WHERE p.status NOT IN ('auftrag','verloren') AND r.status IN ('vorbereitet','angefragt','ausstehend','rueckfrage','preis_erhalten') AND ${own} ORDER BY r.status = 'rueckfrage' DESC, age_days DESC`);
+  const fu = (cond, ...p) => all(`SELECT f.*, p.name project_name, c.name customer_name, p.contact_phone, c.phone customer_phone FROM followups f JOIN projects p ON p.id = f.project_id LEFT JOIN customers c ON c.id = p.customer_id WHERE ${cond} AND ${own} ORDER BY f.due_date LIMIT 50`, ...p);
+  const openOffers = get(`SELECT COUNT(*) n, COALESCE(SUM(o.total_net),0) value FROM offers o JOIN projects p ON p.id = o.project_id WHERE o.status = 'versendet' AND ${own} AND p.status NOT IN ('auftrag','verloren') AND o.version = (SELECT MAX(version) FROM offers x WHERE x.project_id = o.project_id)`);
   res.json({
     statusCounts, phases, todo: todo.slice(0, 40), stuck: stuck.slice(0, 15), openRequests,
     followups: { today: fu("f.status = 'offen' AND f.due_date = ?", today), overdue: fu("f.status = 'offen' AND f.due_date < ?", today), done: get("SELECT COUNT(*) n FROM followups WHERE status = 'erledigt' AND done_at >= date('now','-30 day')").n },
     recent: active.slice(0, 8),
     missingPrices: active.filter((p) => p.missing_prices > 0).slice(0, 10),
     openOffers,
-    won: get("SELECT COUNT(*) n FROM projects WHERE status = 'auftrag' AND status_changed_at >= date('now','-90 day')").n,
-    lost: get("SELECT COUNT(*) n FROM projects WHERE status = 'verloren' AND status_changed_at >= date('now','-90 day')").n,
-    field: fieldCounts(req.user.id),
+    won: get(`SELECT COUNT(*) n FROM projects p WHERE status = 'auftrag' AND status_changed_at >= date('now','-90 day') AND ${own}`).n,
+    lost: get(`SELECT COUNT(*) n FROM projects p WHERE status = 'verloren' AND status_changed_at >= date('now','-90 day') AND ${own}`).n,
+    field: fieldCounts(req.user),
+    orders: runningOrders(req.user),
+    notifications: get('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND read_at IS NULL', req.user.id).n,
     ai: aiStatus(),
   });
 });
@@ -85,7 +97,19 @@ r.get('/search', (req, res) => {
   const term = product || (!customer && !supplier ? words.join(' ') : null);
   const like = (s) => `%${s}%`;
   const sections = [];
-  const add = (key, title, rows) => { if (rows.length) sections.push({ key, title, rows }); };
+  const lim = 500; // erst nach den Rechten filtern, dann kürzen
+  const mayEk = seesEk(req.user);
+  const customersOk = ownOnly(req.user) ? new Set(all(`SELECT c.id FROM customers c WHERE ${ownCustomers(req.user)}`).map((c) => c.id)) : null;
+  const add = (key, title, found) => {
+    if (!mayEk && ['prices', 'quotes', 'requests'].includes(key)) return;
+    let rows = found;
+    if (key === 'projects') rows = onlyOwn(req.user, rows, 'id');
+    else if (['offers', 'quotes', 'requests', 'positions', 'documents'].includes(key)) rows = onlyOwn(req.user, rows);
+    else if (key === 'prices' && ownOnly(req.user)) rows = [...rows.filter((p) => !p.project_id), ...onlyOwn(req.user, rows.filter((p) => p.project_id))];
+    else if (key === 'customers' && customersOk) rows = rows.filter((c) => customersOk.has(c.id));
+    if (!mayEk && key === 'documents') rows = rows.filter((d) => !['lieferantenangebot', 'kalkulation', 'anfrage'].includes(d.category));
+    if (rows.length) sections.push({ key, title, rows: rows.slice(0, 30) });
+  };
 
   if (!anyEntity || want.projects || want.lvs || customer) {
     const w = [], p = [];
@@ -93,42 +117,42 @@ r.get('/search', (req, res) => {
     if (term && !customer) { w.push(`(p.name LIKE ? OR p.number LIKE ? OR c.name LIKE ? OR EXISTS (SELECT 1 FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND (x.short_text LIKE ? OR x.long_text LIKE ? OR x.group_name LIKE ?)))`); p.push(...Array(6).fill(like(term))); }
     else if (term && customer && product) { w.push('EXISTS (SELECT 1 FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE l.project_id = p.id AND (x.short_text LIKE ? OR x.group_name LIKE ?))'); p.push(like(term), like(term)); }
     if (want.open) w.push("p.status NOT IN ('auftrag','verloren')");
-    if (w.length) add('projects', want.lvs ? 'LVs / Projekte' : 'Projekte', all(`SELECT p.id, p.name, p.number, p.status, c.name customer_name, (SELECT GROUP_CONCAT(name, ', ') FROM lvs WHERE project_id = p.id) lvs FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE ${w.join(' AND ')} ORDER BY p.updated_at DESC LIMIT 30`, ...p));
+    if (w.length) add('projects', want.lvs ? 'LVs / Projekte' : 'Projekte', all(`SELECT p.id, p.name, p.number, p.status, c.name customer_name, (SELECT GROUP_CONCAT(name, ', ') FROM lvs WHERE project_id = p.id) lvs FROM projects p LEFT JOIN customers c ON c.id = p.customer_id WHERE ${w.join(' AND ')} ORDER BY p.updated_at DESC LIMIT ${lim}`, ...p));
   }
   if (!anyEntity || want.offers) {
     const w = [], p = [];
     if (customer) { w.push('c.name LIKE ?'); p.push(like(customer)); }
     if (want.open) w.push("o.status = 'versendet' AND pj.status NOT IN ('auftrag','verloren')");
     if (term && !customer && !want.open) { w.push('(o.number LIKE ? OR pj.name LIKE ? OR c.name LIKE ?)'); p.push(like(term), like(term), like(term)); }
-    if (w.length) add('offers', 'Angebote', all(`SELECT o.*, pj.name project_name, c.name customer_name FROM offers o JOIN projects pj ON pj.id = o.project_id LEFT JOIN customers c ON c.id = pj.customer_id WHERE ${w.join(' AND ')} ORDER BY o.id DESC LIMIT 30`, ...p));
+    if (w.length) add('offers', 'Angebote', all(`SELECT o.*, pj.name project_name, c.name customer_name FROM offers o JOIN projects pj ON pj.id = o.project_id LEFT JOIN customers c ON c.id = pj.customer_id WHERE ${w.join(' AND ')} ORDER BY o.id DESC LIMIT ${lim}`, ...p));
   }
   if (want.quotes || supplier || (!anyEntity && term)) {
     const w = [], p = [];
     if (supplier) { w.push('s.name LIKE ?'); p.push(like(supplier)); }
     else if (term) { w.push('(s.name LIKE ? OR EXISTS (SELECT 1 FROM supplier_quote_items i WHERE i.quote_id = q.id AND i.text LIKE ?))'); p.push(like(term), like(term)); }
-    if (w.length) add('quotes', 'Lieferantenangebote', all(`SELECT q.*, s.name supplier_name, pj.name project_name, (SELECT COUNT(*) FROM supplier_quote_items i WHERE i.quote_id = q.id) items FROM supplier_quotes q LEFT JOIN suppliers s ON s.id = q.supplier_id LEFT JOIN projects pj ON pj.id = q.project_id WHERE ${w.join(' AND ')} ORDER BY q.id DESC LIMIT 30`, ...p));
+    if (w.length) add('quotes', 'Lieferantenangebote', all(`SELECT q.*, s.name supplier_name, pj.name project_name, (SELECT COUNT(*) FROM supplier_quote_items i WHERE i.quote_id = q.id) items FROM supplier_quotes q LEFT JOIN suppliers s ON s.id = q.supplier_id LEFT JOIN projects pj ON pj.id = q.project_id WHERE ${w.join(' AND ')} ORDER BY q.id DESC LIMIT ${lim}`, ...p));
   }
   if (want.prices || (!anyEntity && term)) {
     const w = [], p = [];
     if (term) { w.push('(pr.text LIKE ? OR pd.name LIKE ? OR pr.group_name LIKE ?)'); p.push(like(term), like(term), like(term)); }
     if (supplier) { w.push('s.name LIKE ?'); p.push(like(supplier)); }
-    if (w.length) add('prices', 'Objektpreise / Preishistorie', all(`SELECT pr.*, s.name supplier_name, pj.name project_name, pd.name product_name FROM prices pr LEFT JOIN suppliers s ON s.id = pr.supplier_id LEFT JOIN projects pj ON pj.id = pr.project_id LEFT JOIN products pd ON pd.id = pr.product_id WHERE ${w.join(' AND ')} ORDER BY pr.date DESC LIMIT 40`, ...p));
+    if (w.length) add('prices', 'Objektpreise / Preishistorie', all(`SELECT pr.*, s.name supplier_name, pj.name project_name, pd.name product_name FROM prices pr LEFT JOIN suppliers s ON s.id = pr.supplier_id LEFT JOIN projects pj ON pj.id = pr.project_id LEFT JOIN products pd ON pd.id = pr.product_id WHERE ${w.join(' AND ')} ORDER BY pr.date DESC LIMIT ${lim}`, ...p));
   }
-  if (want.requests || (want.open && !anyEntity)) add('requests', 'Lieferantenanfragen', all(`SELECT r.*, s.name supplier_name, pj.name project_name FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id JOIN projects pj ON pj.id = r.project_id WHERE r.status NOT IN ('vollstaendig') ${supplier ? 'AND s.name LIKE ?' : ''} ORDER BY r.id DESC LIMIT 30`, ...(supplier ? [like(supplier)] : [])));
+  if (want.requests || (want.open && !anyEntity)) add('requests', 'Lieferantenanfragen', all(`SELECT r.*, s.name supplier_name, pj.name project_name FROM supplier_requests r JOIN suppliers s ON s.id = r.supplier_id JOIN projects pj ON pj.id = r.project_id WHERE r.status NOT IN ('vollstaendig') ${supplier ? 'AND s.name LIKE ?' : ''} ORDER BY r.id DESC LIMIT ${lim}`, ...(supplier ? [like(supplier)] : [])));
   if (!anyEntity && term) {
-    add('positions', 'LV-Positionen', all(`SELECT x.id, x.oz, x.short_text, x.qty, x.unit, x.ek, l.id lv_id, l.project_id, pj.name project_name FROM lv_positions x JOIN lvs l ON l.id = x.lv_id JOIN projects pj ON pj.id = l.project_id WHERE x.short_text LIKE ? OR x.long_text LIKE ? ORDER BY x.id DESC LIMIT 30`, like(term), like(term)));
-    add('suppliers', 'Lieferanten', all('SELECT id, name, phone, email FROM suppliers WHERE name LIKE ? OR groups LIKE ? OR notes LIKE ? LIMIT 20', like(term), like(term), like(term)));
-    add('customers', 'Kunden', all('SELECT id, name, contact, phone FROM customers WHERE name LIKE ? OR contact LIKE ? LIMIT 20', like(term), like(term)));
-    add('products', 'Produkte', all('SELECT id, name, manufacturer, group_name FROM products WHERE name LIKE ? OR manufacturer LIKE ? OR article_no LIKE ? OR specs LIKE ? LIMIT 20', ...Array(4).fill(like(term))));
-    add('knowledge', 'Wissensdatenbank', all('SELECT id, title, kind FROM knowledge WHERE title LIKE ? OR body LIKE ? OR tags LIKE ? LIMIT 20', ...Array(3).fill(like(term))));
-    add('documents', 'Dokumente', all('SELECT d.id, d.filename, d.category, d.project_id, p.name project_name FROM documents d LEFT JOIN projects p ON p.id = d.project_id WHERE d.filename LIKE ? LIMIT 20', like(term)));
+    add('positions', 'LV-Positionen', all(`SELECT x.id, x.oz, x.short_text, x.qty, x.unit, x.ek, l.id lv_id, l.project_id, pj.name project_name FROM lv_positions x JOIN lvs l ON l.id = x.lv_id JOIN projects pj ON pj.id = l.project_id WHERE x.short_text LIKE ? OR x.long_text LIKE ? ORDER BY x.id DESC LIMIT ${lim}`, like(term), like(term)));
+    add('suppliers', 'Lieferanten', all('SELECT id, name, phone, email FROM suppliers WHERE name LIKE ? OR groups LIKE ? OR notes LIKE ? LIMIT 500', like(term), like(term), like(term)));
+    add('customers', 'Kunden', all('SELECT id, name, contact, phone FROM customers WHERE name LIKE ? OR contact LIKE ? LIMIT 500', like(term), like(term)));
+    add('products', 'Produkte', all('SELECT id, name, manufacturer, group_name FROM products WHERE name LIKE ? OR manufacturer LIKE ? OR article_no LIKE ? OR specs LIKE ? LIMIT 500', ...Array(4).fill(like(term))));
+    add('knowledge', 'Wissensdatenbank', all('SELECT id, title, kind FROM knowledge WHERE title LIKE ? OR body LIKE ? OR tags LIKE ? LIMIT 500', ...Array(3).fill(like(term))));
+    add('documents', 'Dokumente', all('SELECT d.id, d.filename, d.category, d.project_id, p.name project_name FROM documents d LEFT JOIN projects p ON p.id = d.project_id WHERE d.filename LIKE ? LIMIT 500', like(term)));
   }
-  if (supplier && !sections.length) add('suppliers', 'Lieferanten', all('SELECT id, name, phone, email FROM suppliers WHERE name LIKE ? LIMIT 20', like(supplier)));
+  if (supplier && !sections.length) add('suppliers', 'Lieferanten', all('SELECT id, name, phone, email FROM suppliers WHERE name LIKE ? LIMIT 500', like(supplier)));
   res.json({ query: raw, interpreted: { customer, supplier, product: product || null, term, ...want }, sections });
 });
 
 // ---------- Einstellungen & Benutzer ----------
-const maskKey = (s, req) => ({ ...s, ai_api_key: s.ai_api_key ? `••••${String(s.ai_api_key).slice(-4)}` : '', registration_code: req.user?.role === 'admin' ? s.registration_code : undefined });
+const maskKey = (s, req) => ({ ...s, base: linkBase(), main: !slugNow() && !TEST, mail: req.user?.role === 'admin' && !slugNow() ? publicMailConfig() : undefined, mail_ready: mailReady(), ai_api_key: s.ai_api_key ? `••••${String(s.ai_api_key).slice(-4)}` : '', registration_code: req.user?.role === 'admin' ? s.registration_code : undefined });
 r.get('/settings', (req, res) => res.json({ ...maskKey(getSettings(), req), ai: aiStatus() }));
 r.put('/settings', requireAdmin, (req, res) => {
   const b = { ...req.body };
@@ -143,6 +167,26 @@ r.post('/settings/cover', upload.single('file'), (req, res) => {
   setSettings({ cover_document_id: id });
   res.json({ cover_document_id: id });
 });
+/** Kurze echte Anfrage an die KI: zeigt, ob Zugang, Modell und Verbindung stimmen. */
+r.post('/ai/test', requireAdmin, async (req, res) => {
+  if (!aiStatus().enabled) throw bad('Bitte zuerst einen Zugangsschlüssel eintragen und speichern');
+  const t = Date.now();
+  try {
+    const out = await aiJson({ content: [{ type: 'text', text: 'Lies diese LV-Zeile aus: 01.0010 Betonpflaster 20/10/8 cm grau liefern, 120,000 m²' }], instructions: 'Gib Positionsnummer, Menge und Einheit zurück.', schema: obj({ oz: { type: 'string' }, qty: { type: 'number' }, unit: { type: 'string' } }), maxTokens: 4000 });
+    res.json({ ok: out.qty === 120, seconds: Math.round((Date.now() - t) / 100) / 10 });
+  } catch (e) { throw bad(e instanceof AiError ? e.message : 'Die KI ist nicht erreichbar'); }
+});
+// Mailversand für Passwort-Links gilt für die ganze Installation und wird im Hauptbetrieb eingerichtet
+const mainOnly = () => { if (slugNow() || TEST) throw bad('Der Mailversand wird im Hauptbetrieb eingerichtet'); };
+r.put('/mail', requireAdmin, (req, res) => {
+  mainOnly();
+  const origin = req.get('origin') || '';
+  if (req.body?.host && !/^https?:\/\/[^/\s]+$/.test(origin)) throw bad('Bitte im Browser unter der endgültigen Adresse speichern');
+  saveMailConfig(req.body || {}, origin);
+  audit({ userId: uid(req), entity: 'settings', action: 'Mailversand geändert' });
+  res.json({ mail: publicMailConfig(), mail_ready: mailReady() });
+});
+r.post('/mail/test', requireAdmin, async (req, res) => { mainOnly(); await sendMail({ to: req.user.email, subject: 'Emca: Test', text: 'Der Mailversand funktioniert.' }); res.json({ to: req.user.email }); });
 r.get('/ai/status', (req, res) => res.json(aiStatus()));
 
 /** iPhone-Einrichtung: Adressen im WLAN + QR-Code zum Abscannen mit der Kamera. */
@@ -155,7 +199,7 @@ r.get('/mobile-info', async (req, res) => {
   res.json({ urls, qr, secure: req.protocol === 'https' });
 });
 
-r.get('/users', (req, res) => res.json(all("SELECT id, name, email, role, active, phone, last_login, created_at FROM users WHERE password_hash IS NOT NULL AND role != 'kunde' ORDER BY active DESC, name").map((u) => ({ ...u, role_label: ROLES[u.role] || u.role }))));
+r.get('/users', (req, res) => res.json(all("SELECT id, name, email, role, active, phone, last_login, created_at, own_only, see_ek FROM users WHERE password_hash IS NOT NULL AND role != 'kunde' ORDER BY active DESC, name").map((u) => ({ ...u, role_label: ROLES[u.role] || u.role }))));
 r.post('/users', requireAdmin, (req, res) => {
   const b = req.body;
   if (!b.name?.trim() || !b.email?.trim()) throw bad('Name und E-Mail erforderlich');
@@ -173,9 +217,16 @@ r.patch('/users/:id', (req, res) => {
   if (Number(req.params.id) === req.user.id && (b.active === 0 || (b.role && b.role !== 'admin' && req.user.role === 'admin'))) throw bad('Eigenes Admin-Konto kann nicht deaktiviert oder herabgestuft werden');
   if (b.role && !ROLES[b.role]) throw bad('Unbekannte Rolle');
   if (b.password) { checkPassword(b.password); b.password_hash = hashPassword(b.password); }
-  update('users', req.params.id, b, req.user.role === 'admin' ? ['name', 'email', 'role', 'active', 'phone', 'password_hash'] : ['name', 'phone']);
+  update('users', req.params.id, b, req.user.role === 'admin' ? ['name', 'email', 'role', 'active', 'phone', 'password_hash', 'own_only', 'see_ek'] : ['name', 'phone']);
   if (b.active === 0 || (b.password_hash && !self)) run('DELETE FROM sessions WHERE user_id = ?', req.params.id);
   res.json({ ok: true });
+});
+/** Link zum Setzen eines neuen Passworts, zum Weitergeben an Mitarbeiter oder Kunden. */
+r.post('/users/:id/reset-link', requireAdmin, (req, res) => {
+  const u = must(get('SELECT id, name, active FROM users WHERE id = ?', req.params.id), 'Konto');
+  if (!u.active) throw bad('Das Konto ist gesperrt');
+  audit({ userId: uid(req), entity: 'user', entityId: u.id, action: 'Link für neues Passwort erstellt' });
+  res.json({ link: `${linkBase()}${resetLink(u.id, 24)}` });
 });
 r.post('/settings/registration-code', requireAdmin, (req, res) => {
   const code = newRegistrationCode();
@@ -231,7 +282,7 @@ r.post('/knowledge/ask', async (req, res) => {
   const products = words.length ? all(`SELECT * FROM products WHERE ${cond(['name', 'manufacturer', 'specs', 'notes', 'group_name'])} LIMIT 15`, ...like.flatMap((l) => [l, l, l, l, l])).map(parseJsonCols) : [];
   for (const p of products) p.alternativeProducts = (p.alternatives || []).length ? all(`SELECT id, name, manufacturer FROM products WHERE id IN (${p.alternatives.map(Number).join(',')})`) : [];
   const knowledge = words.length ? all(`SELECT * FROM knowledge WHERE ${cond(['title', 'body', 'tags'])} LIMIT 15`, ...like.flatMap((l) => [l, l, l])) : [];
-  const prices = words.length ? all(`SELECT pr.*, s.name supplier_name FROM prices pr LEFT JOIN suppliers s ON s.id = pr.supplier_id WHERE ${cond(['pr.text'])} ORDER BY pr.date DESC LIMIT 10`, ...like) : [];
+  const prices = words.length && seesEk(req.user) ? all(`SELECT pr.*, s.name supplier_name FROM prices pr LEFT JOIN suppliers s ON s.id = pr.supplier_id WHERE ${cond(['pr.text'])} ORDER BY pr.date DESC LIMIT 10`, ...like) : [];
   let answer = null, aiError = null;
   if (aiStatus().enabled && (products.length || knowledge.length || prices.length)) {
     const ctx = [
@@ -258,7 +309,7 @@ r.post('/projects/:id/plans', upload.single('file'), (req, res) => {
   touchProject(req.params.id);
   res.json({ id });
 });
-r.get('/plans', (req, res) => res.json(all('SELECT pl.id, pl.name, p.name project_name FROM plans pl JOIN projects p ON p.id = pl.project_id ORDER BY pl.id DESC LIMIT 10')));
+r.get('/plans', (req, res) => res.json(all(`SELECT pl.id, pl.name, p.name project_name FROM plans pl JOIN projects p ON p.id = pl.project_id WHERE ${ownProjects(req.user)} ORDER BY pl.id DESC LIMIT 10`)));
 r.get('/plans/:id', (req, res) => {
   const p = must(parseJsonCols(get('SELECT pl.*, d.filename, d.mime, pj.name project_name, pj.mode FROM plans pl LEFT JOIN documents d ON d.id = pl.document_id JOIN projects pj ON pj.id = pl.project_id WHERE pl.id = ?', req.params.id)), 'Plan');
   res.json(p);
@@ -342,18 +393,24 @@ r.post('/demo', async (req, res) => {
     const xml = fs.readFileSync(gaeb);
     const parsed = await analyzeLv({ buf: xml, filename: 'demo.x83', mime: 'application/xml', mode: 'galabau', useAi: false });
     const demo = [
-      ['Grünwerk GaLaBau GmbH (Demo)', 'Frau Schneider', '0711 445566', [['Wohnpark Am Weinberg – Außenanlagen', 'auftrag', 1.0], ['Privatgarten Familie Roth', 'auftrag', 0.35], ['Firmenparkplatz Logistikzentrum', 'kalkulation', 1.6]]],
-      ['Müller Garten- und Landschaftsbau (Demo)', 'Herr Müller', '089 123987', [['Schulhof Grundschule Nord', 'versendet', 1.2], ['Spielplatz Stadtpark', 'verloren', 0.8], ['Terrasse & Zuwegung Villa Sommer', 'auftrag', 0.5]]],
+      ['Grünwerk GaLaBau GmbH (Demo)', 'Frau Schneider', '0711 445566', [['Wohnpark Am Weinberg – Außenanlagen', 'auftrag', 1.0, 95], ['Privatgarten Familie Roth', 'auftrag', 0.35, 40], ['Firmenparkplatz Logistikzentrum', 'kalkulation', 1.6]]],
+      ['Müller Garten- und Landschaftsbau (Demo)', 'Herr Müller', '089 123987', [['Schulhof Grundschule Nord', 'versendet', 1.2, 5], ['Spielplatz Stadtpark', 'verloren', 0.8, 62], ['Terrasse & Zuwegung Villa Sommer', 'auftrag', 0.5, 1, 'neu']]],
       ['Stadtwerke Lindau – Tiefbau (Demo)', 'Herr Kaya', '08382 7001', [['Gehwegerneuerung Bahnhofstraße', 'anfrage_laeuft', 2.1]]],
     ];
     let k = 0;
     for (const [name, contact, phone, projects] of demo) {
       const cid = insert('customers', { name, contact, phone, email: `${contact.split(' ')[1].toLowerCase()}@demo.example` });
-      for (const [pname, status, factor] of projects) {
+      for (const [pname, status, factor, days, open] of projects) {
         const ppid = insert('projects', { number: `P-DEMO-${++k}`, name: `${pname} (Demo)`, customer_id: cid, contact_name: contact, mode: 'galabau', status, owner_id: uid(req), created_by: uid(req) });
         const lid = createLv({ projectId: ppid, name: 'LV Außenanlagen', format: 'manuell', parseMethod: 'demo', parseInfo: {}, positions: parsed.positions.map((p) => ({ ...p, qty: p.qty === null ? null : Math.round(p.qty * factor * 10) / 10, layout: null })), userId: uid(req) });
         const pos = all('SELECT id, short_text FROM lv_positions WHERE lv_id = ? ORDER BY sort', lid);
         tx(() => pos.forEach((p, i) => { if (status !== 'anfrage_laeuft' || i % 2) run('UPDATE lv_positions SET ek = ?, markup_pct = 12, price_source = ? WHERE id = ?', Math.round((6 + ((i * 7.3) % 40)) * 100) / 100, 'demo', p.id); }));
+        if (days !== undefined) {
+          for (const p of all('SELECT id, group_name FROM lv_positions WHERE lv_id = ?', lid)) run('UPDATE lv_positions SET supplier_id = ? WHERE id = ?', all('SELECT id, groups FROM suppliers ORDER BY id').find((x) => (x.groups || '').includes(`"${p.group_name}"`))?.id ?? null, p.id);
+          const t = projectTotals(ppid); const at = `${todayIso(-days)} 09:00:00`;
+          insert('offers', { project_id: ppid, lv_id: lid, number: `A-DEMO-${k}`, total_net: t.net, total_gross: Math.round(t.net * 119) / 100, margin_pct: 10.7, status: 'versendet', sent_at: `${todayIso(-days - 6)}T09:00:00Z`, created_by: uid(req) });
+          run("UPDATE projects SET status_changed_at = ?, order_done = ?, lost_reason = ? WHERE id = ?", at, status === 'auftrag' && !open ? at : null, status === 'verloren' ? 'preis' : null, ppid);
+        }
       }
     }
   }
@@ -362,7 +419,7 @@ r.post('/demo', async (req, res) => {
 });
 
 r.get('/backup', requireAdmin, (req, res) => {
-  const file = path.join(DATA_DIR, `backup-${Date.now()}.sqlite`);
+  const file = path.join(dataDir(), `backup-${Date.now()}.sqlite`);
   db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
   const buf = fs.readFileSync(file);
   fs.unlinkSync(file);

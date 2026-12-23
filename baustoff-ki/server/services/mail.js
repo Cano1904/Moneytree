@@ -57,6 +57,23 @@ export function offerMail({ project, customer, offer, totals, validUntil, user, 
   return { subject, body, to: project.contact_email || customer?.email || '' };
 }
 
+/** Bestellung beim Lieferanten. Preise stehen so darin, wie sie im LV übernommen wurden. */
+export function orderMail({ project, order, supplier, contact, items, quoteNos = [], user, settings }) {
+  const lines = [greet(contact?.name), '', `hiermit bestellen wir für das Bauvorhaben „${project.name}“ folgende Ware${quoteNos.length ? ` gemäß Ihrem Angebot ${quoteNos.join(', ')}` : ''}:`, ''];
+  items.forEach((i, n) => lines.push(`${n + 1}. ${i.text}`, `   Menge: ${fmtQty(i.qty)} ${i.unit || ''}`.trimEnd(), ...(i.price ? [`   Preis: ${fmtEUR(i.price)} je ${i.unit || 'Einheit'} netto`] : []), ''));
+  lines.push(`Lieferadresse: ${project.site || 'bitte telefonisch erfragen'}`, `Gewünschter Liefertermin: ${order.delivery_date ? fmtDate(order.delivery_date) : 'bitte nennen'}`);
+  if (order.note) lines.push(`Hinweis: ${order.note}`);
+  lines.push('', 'Bitte bestätigen Sie uns die Bestellung und den Liefertermin.', '', 'Vielen Dank und freundliche Grüße', '', user?.name || '', settings.company_name || '', settings.company_phone ? `Tel. ${settings.company_phone}` : '', settings.company_email || '');
+  return { to: contact?.email || supplier?.email || '', subject: `Bestellung ${order.number} – ${project.name}`, body: lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n').trim() };
+}
+/** Mängel einer Lieferung beim Lieferanten melden. */
+export function complaintMail({ project, order, supplier, contact, issues, user, settings }) {
+  const lines = [greet(contact?.name), '', `bei der Lieferung zu unserer Bestellung ${order.number} (Bauvorhaben „${project.name}“) gab es folgende Abweichungen:`, ''];
+  for (const i of issues) lines.push(`• ${i.text}: ${fmtQty(i.issue_qty)} ${i.unit || ''} ${{ fehlt: 'fehlen', beschaedigt: 'beschädigt', falsch: 'falsche Ware' }[i.issue]}${i.note ? ` (${i.note})` : ''}, geliefert am ${fmtDate(i.date)}`);
+  lines.push('', 'Bitte teilen Sie uns kurzfristig mit, wann Ersatz kommt. Fotos senden wir Ihnen gerne zu.', '', 'Freundliche Grüße', '', user?.name || '', settings.company_name || '', settings.company_phone ? `Tel. ${settings.company_phone}` : '');
+  return { to: contact?.email || supplier?.email || '', subject: `Reklamation zu Bestellung ${order.number} – ${project.name}`, body: lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n').trim() };
+}
+
 const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 const encHeader = (s) => (/^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`);
 const wrap = (s) => s.replace(/(.{76})/g, '$1\r\n');

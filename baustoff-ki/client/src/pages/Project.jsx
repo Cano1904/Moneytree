@@ -12,6 +12,10 @@ import { MODES } from '../../../shared/groups.js';
 import { fmtDate, fmtDateTime } from '../../../shared/format.js';
 import { useApp } from '../App.jsx';
 import PortalBox from '../components/PortalBox.jsx';
+import OrdersPanel from '../components/OrdersPanel.jsx';
+import LostDialog from '../components/LostDialog.jsx';
+import LvReadOnly from '../components/LvReadOnly.jsx';
+import { lostLabel } from '../../../shared/order.js';
 
 // Alte Reiter-Namen (Lesezeichen, Links) auf die vier Bereiche abbilden
 const ALIAS = { anfragen: 'lieferanten', uebersicht: 'unterlagen', plaene: 'unterlagen', akte: 'unterlagen', verlauf: 'unterlagen' };
@@ -24,9 +28,10 @@ export default function Project() {
   const ask = useAsk();
   const nav = useNavigate();
   const { state: navState } = useLocation();
-  const { refreshCounts, showHochbau, isAdmin, openFieldNote } = useApp();
+  const { refreshCounts, showHochbau, isAdmin, openFieldNote, canEk } = useApp();
+  const [lost, setLost] = useState(false);
   if (!p) return <div className="page muted">Lade …</div>;
-  const patch = async (b) => { await run(() => api.patch(`/projects/${id}`, b)); reload(); refreshCounts?.(); };
+  const patch = async (b) => { const ok = await run(() => api.patch(`/projects/${id}`, b)); reload(); refreshCounts?.(); return ok; };
   const refresh = async () => { await reload(); refreshCounts?.(); };
 
   const sum = (k) => p.lvs.reduce((s, l) => s + l.totals[k], 0);
@@ -38,14 +43,15 @@ export default function Project() {
   const step = nextStep({ status: p.status, positions: sum('count'), missing: sum('missing'), openRequests: p.requests.filter((r) => r.waiting).length, offer: last ? { sent: last.status === 'versendet', stale } : null, followup, today });
   const phase = phaseOf(p.status);
   const raw = sp.get('tab');
-  const tab = ALIAS[raw] || raw || (['fertig', 'kunde'].includes(phase.id) || (FINAL_STATUS.includes(p.status) && last) ? 'angebot' : 'lv');
+  const tab = ALIAS[raw] || raw || (p.status === 'auftrag' ? 'auftrag' : canEk && (['fertig', 'kunde'].includes(phase.id) || (FINAL_STATUS.includes(p.status) && last)) ? 'angebot' : 'lv');
   const setTab = (t) => setSp({ tab: t });
   const tabs = [
-    { id: 'lv', label: 'Preise', icon: 'euro' },
-    { id: 'lieferanten', label: 'Lieferanten', icon: 'truck', count: p.requests.length },
-    { id: 'angebot', label: 'Angebot', icon: 'file', count: p.offers.length },
+    p.status === 'auftrag' && { id: 'auftrag', label: 'Auftrag', icon: 'box' },
+    { id: 'lv', label: canEk ? 'Preise' : 'LV', icon: canEk ? 'euro' : 'list' },
+    canEk && { id: 'lieferanten', label: 'Lieferanten', icon: 'truck', count: p.requests.length },
+    canEk && { id: 'angebot', label: 'Angebot', icon: 'file', count: p.offers.length },
     { id: 'unterlagen', label: 'Unterlagen', icon: 'folder' },
-  ];
+  ].filter(Boolean);
   const showDetect = showHochbau && p.detected_mode && p.detected_mode !== p.mode && p.detected_confidence >= 0.6;
   const phone = p.contact_phone || p.customer_phone;
   return (
@@ -57,13 +63,14 @@ export default function Project() {
             {p.due_date && phase.id !== 'kunde' && !FINAL_STATUS.includes(p.status) && <Badge color={p.due_date <= today ? 'red' : 'gray'}>Abgabe {fmtDate(p.due_date)}</Badge>}
           </div>
           <h1>{p.name}</h1>
+          {p.status === 'verloren' && <button type="button" className="linkbtn" onClick={() => setLost(true)}>{p.lost_reason ? `Verloren: ${lostLabel(p.lost_reason)}${p.lost_note ? ` (${p.lost_note})` : ''}` : 'Grund eintragen, warum es verloren ging'}</button>}
         </div>
         <Menu title="Weitere Aktionen" className="ghost" items={[
           phone && { label: `Anrufen: ${phone}`, icon: 'phone', href: `tel:${phone}` },
           { label: 'Nachricht ans Büro', icon: 'send', onClick: () => openFieldNote({ project: p }) },
           { label: 'Projektdaten bearbeiten', icon: 'edit', onClick: () => setTab('unterlagen') },
-          !FINAL_STATUS.includes(p.status) && { label: 'Auftrag erhalten', icon: 'check', onClick: () => patch({ status: 'auftrag' }) },
-          !FINAL_STATUS.includes(p.status) && { label: 'Verloren', icon: 'x', onClick: () => patch({ status: 'verloren' }) },
+          !FINAL_STATUS.includes(p.status) && { label: 'Auftrag erhalten', icon: 'check', onClick: async () => { if (await patch({ status: 'auftrag' })) setTab('auftrag'); } },
+          !FINAL_STATUS.includes(p.status) && { label: 'Verloren', icon: 'x', onClick: () => setLost(true) },
           FINAL_STATUS.includes(p.status) && { label: 'Wieder öffnen', icon: 'refresh', onClick: () => patch({ status: last?.status === 'versendet' ? 'nachfassen' : 'kalkulation' }) },
           isAdmin && { label: 'Projekt löschen', icon: 'trash', danger: true, onClick: async () => { if (await ask({ title: `„${p.name}“ löschen?`, text: 'LVs, Preise, Anfragen und Angebote dieses Projekts werden endgültig gelöscht.', ok: 'Endgültig löschen', danger: true }) && await run(() => api.del(`/projects/${id}`), 'Projekt gelöscht')) { refreshCounts?.(); nav(p.customer_id ? `/kunden/${p.customer_id}` : '/projekte'); } } },
         ]} />
@@ -76,14 +83,16 @@ export default function Project() {
       )}
       {p.source === 'portal' && <PortalBox project={p} />}
       <Tabs tabs={tabs} value={tab} onChange={setTab} />
-      {step && step.tab !== tab && tab !== 'unterlagen' && !(step.id === 'preise') && (
+      {canEk && step && step.tab !== tab && tab !== 'unterlagen' && !(step.id === 'preise') && (
         <div className={`nextstep ${step.waiting ? 'wait' : ''}`}><Icon name={step.waiting ? 'clock' : 'check'} /><b className="grow">{step.label}</b><button className={`btn ${step.waiting ? '' : 'primary'}`} onClick={() => setTab(step.tab)}>{step.action} <Icon name="arrow" size={16} /></button></div>
       )}
       {navState?.warnings?.length > 0 && tab === 'lv' && <div className="callout warn" style={{ marginBottom: 12 }}><b>Bitte beim Einlesen prüfen:</b> {navState.warnings.join(' · ')}</div>}
+      {tab === 'auftrag' && p.status === 'auftrag' && <OrdersPanel projectId={p.id} onChange={refresh} />}
       {tab === 'lv' && <LvTab p={p} reloadProject={refresh} lvParam={sp.get('lv')} onSupplier={() => setTab('lieferanten')} />}
       {tab === 'lieferanten' && <RequestsPanel projectId={p.id} onChange={refresh} goPrices={() => setTab('lv')} />}
-      {tab === 'angebot' && <OfferBuilder project={p} stale={stale} reload={refresh} goPrices={() => setTab('lv')} setStatus={(status) => patch({ status })} />}
-      {tab === 'unterlagen' && <Files p={p} patch={patch} reload={reload} nav={nav} />}
+      {tab === 'angebot' && <OfferBuilder project={p} stale={stale} reload={refresh} goPrices={() => setTab('lv')} setStatus={async (status) => { if (status === 'verloren') setLost(true); else if (await patch({ status }) && status === 'auftrag') setTab('auftrag'); }} />}
+      {lost && <LostDialog name={p.name} initialNote={p.lost_note || ''} onClose={() => setLost(false)} onSave={async (x) => { if (await patch({ status: 'verloren', lost_reason: x.lost_reason, lost_note: x.note })) setLost(false); }} />}
+      {tab === 'unterlagen' && <Files p={p} patch={patch} reload={reload} nav={nav} onLost={() => setLost(true)} />}
     </div>
   );
 }
@@ -93,6 +102,7 @@ function LvTab({ p, reloadProject, lvParam, onSupplier }) {
   const [showUpload, setShowUpload] = useState(!p.lvs.length);
   useEffect(() => { if (!p.lvs.some((l) => l.id === lvId)) { setLvId(p.lvs.at(-1)?.id || null); if (!p.lvs.length) setShowUpload(true); } }, [p.lvs, lvId]);
   const [run] = useAction();
+  const { canEk } = useApp();
   const opened = async (r) => { await reloadProject(); setLvId(r.lvId); setShowUpload(false); };
   return (
     <div className="stack">
@@ -100,12 +110,12 @@ function LvTab({ p, reloadProject, lvParam, onSupplier }) {
       {showUpload ? <>
         {p.lvs.length > 0 && <button className="btn sm ghost" onClick={() => setShowUpload(false)}><Icon name="x" size={16} /> Abbrechen</button>}
         <LvUpload projectId={p.id} onDone={opened} onEmpty={async () => { const r = await run(() => api.post(`/projects/${p.id}/lvs`, { name: 'LV' })); if (r) opened(r); }} />
-      </> : lvId && <LvWorkspace key={lvId} lvId={lvId} onChange={reloadProject} onDeleted={reloadProject} onUploadMore={() => setShowUpload(true)} onSupplier={onSupplier} />}
+      </> : lvId && !canEk ? <LvReadOnly key={lvId} lvId={lvId} /> : lvId && <LvWorkspace key={lvId} lvId={lvId} onChange={reloadProject} onDeleted={reloadProject} onUploadMore={() => setShowUpload(true)} onSupplier={onSupplier} />}
     </div>
   );
 }
 
-function Files({ p, patch, reload, nav }) {
+function Files({ p, patch, reload, nav, onLost }) {
   const [cat, setCat] = useState('anhang');
   const [run, busy] = useAction();
   const ask = useAsk();
@@ -134,7 +144,7 @@ function Files({ p, patch, reload, nav }) {
             {F({ k: 'due_date', label: 'Abgabetermin', type: 'date' })}
             {F({ k: 'number', label: 'Projektnummer' })}
             <Field label="Zuständig"><select value={p.owner_id || ''} onChange={(e) => patch({ owner_id: e.target.value ? Number(e.target.value) : null })}><option value="">niemand</option>{(team.data || []).filter((u) => u.active || u.id === p.owner_id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>
-            <Field label="Status (setzt Emca automatisch)"><select value={p.status} onChange={(e) => patch({ status: e.target.value })}>{PROJECT_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></Field>
+            <Field label="Status (setzt Emca automatisch)"><select value={p.status} onChange={(e) => (e.target.value === 'verloren' ? onLost() : patch({ status: e.target.value }))}>{PROJECT_STATUS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}</select></Field>
           </div>
           {showHochbau && <div style={{ marginTop: 12 }}><Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.label }))} value={p.mode} onChange={(m) => patch({ mode: m })} /></div>}
         </div>
@@ -143,7 +153,7 @@ function Files({ p, patch, reload, nav }) {
       <div className="stack">
         <div className="card stack">
           <h2>Dateien</h2>
-          <div className="row"><span className="muted small">Ablegen als</span><select value={cat} onChange={(e) => setCat(e.target.value)} style={{ width: 'auto', flex: 1, maxWidth: 260 }}>{Object.entries(DOC_CATEGORIES).filter(([k]) => !['lv_original', 'angebot', 'anfrage', 'kalkulation'].includes(k)).map(([k, v]) => <option key={k} value={k}>{k === 'plan' ? 'Plan (zum Ausmessen)' : v}</option>)}</select></div>
+          <div className="row"><span className="muted small">Ablegen als</span><select value={cat} onChange={(e) => setCat(e.target.value)} style={{ width: 'auto', flex: 1, maxWidth: 260 }}>{Object.entries(DOC_CATEGORIES).filter(([k]) => !['lv_original', 'angebot', 'anfrage', 'kalkulation', 'lieferschein', 'lieferfoto'].includes(k)).map(([k, v]) => <option key={k} value={k}>{k === 'plan' ? 'Plan (zum Ausmessen)' : v}</option>)}</select></div>
           <Dropzone camera multiple={cat !== 'plan'} onFiles={add} accept={cat === 'plan' ? '.pdf,.png,.jpg,.jpeg,.webp' : undefined} label={busy ? 'Wird gespeichert …' : 'Dateien hier ablegen oder antippen'} hint="Datenblätter, Fotos, Schriftverkehr, Pläne" />
           {p.plans.length > 0 && <div><h3>Pläne ausmessen</h3><div className="list">{p.plans.map((pl) => <div key={pl.id} className="row between"><Link to={`/plan/${pl.id}`}>{pl.name}</Link><Badge color={pl.status === 'analysiert' ? 'green' : 'gray'}>{pl.status}</Badge></div>)}</div></div>}
           {groups.length ? groups.map(([k, list]) => (
@@ -153,7 +163,7 @@ function Files({ p, patch, reload, nav }) {
                 <div key={d.id} className="row" style={{ flexWrap: 'nowrap' }}>
                   <div className="grow"><a href={docUrl(d.id)} target="_blank" rel="noreferrer" style={{ overflowWrap: 'anywhere' }}>{d.filename}</a> {d.version > 1 && <Badge color="blue">Version {d.version}</Badge>}<div className="muted small">{fmtDateTime(d.created_at)} · {Math.ceil(d.size / 1024)} KB</div></div>
                   <a className="btn sm ghost" href={docUrl(d.id, false)} aria-label={`${d.filename} herunterladen`}><Icon name="download" size={16} /></a>
-                  {!['lv_original', 'angebot', 'lieferantenangebot'].includes(d.category) && <button className="btn sm ghost" aria-label={`${d.filename} löschen`} onClick={async () => { if (await ask({ title: 'Datei löschen?', text: d.filename, ok: 'Löschen', danger: true })) { await run(() => api.del(`/documents/${d.id}`)); reload(); } }}><Icon name="trash" size={16} /></button>}
+                  {!['lv_original', 'angebot', 'lieferantenangebot', 'lieferschein'].includes(d.category) && <button className="btn sm ghost" aria-label={`${d.filename} löschen`} onClick={async () => { if (await ask({ title: 'Datei löschen?', text: d.filename, ok: 'Löschen', danger: true })) { await run(() => api.del(`/documents/${d.id}`)); reload(); } }}><Icon name="trash" size={16} /></button>}
                 </div>
               ))}</div>
             </div>

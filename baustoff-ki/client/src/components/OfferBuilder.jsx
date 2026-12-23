@@ -27,8 +27,8 @@ export default function OfferBuilder({ project, reload, goPrices, stale, setStat
             <div className="row">{latest.status === 'versendet' ? <Badge color="green">gesendet am {fmtDate(latest.sent_at)}</Badge> : <Badge color="blue">noch nicht gesendet</Badge>}{stale && <Badge color="yellow">Preise danach geändert</Badge>}</div>
           </div>
           <div className="row">
-            <a className="btn" href={docUrl(latest.document_id)} target="_blank" rel="noreferrer"><Icon name="file" /> Ansehen</a>
-            {!final && <button className={`btn ${latest.status !== 'versendet' && !stale ? 'primary' : ''}`} onClick={() => setMailFor(latest.id)}><Icon name="send" /> {latest.status === 'versendet' ? 'Mail ansehen' : 'An Kunden senden'}</button>}
+            {latest.document_id && <a className="btn" href={docUrl(latest.document_id)} target="_blank" rel="noreferrer"><Icon name="file" /> Ansehen</a>}
+            {!final && latest.document_id && <button className={`btn ${latest.status !== 'versendet' && !stale ? 'primary' : ''}`} onClick={() => setMailFor(latest.id)}><Icon name="send" /> {latest.status === 'versendet' ? 'Mail ansehen' : 'An Kunden senden'}</button>}
           </div>
         </div>
       )}
@@ -128,7 +128,7 @@ function Result({ project, reload, setStatus }) {
   const phone = project.contact_phone || project.customer_phone;
   const today = new Date().toISOString().slice(0, 10);
   const done = async (result) => {
-    if (f) { await run(() => api.patch(`/followups/${f.id}`, { result, note: note || undefined, due_date: result === 'erneut' ? date : undefined }), FOLLOWUP_RESULTS.find((r) => r.id === result).label); reload(); }
+    if (f && result !== 'verloren') { await run(() => api.patch(`/followups/${f.id}`, { result, note: note || undefined, due_date: result === 'erneut' ? date : undefined }), FOLLOWUP_RESULTS.find((r) => r.id === result).label); reload(); if (result === 'auftrag') await setStatus('auftrag'); }
     else if (result === 'erneut') { await run(() => api.post(`/projects/${project.id}/followups`, { due_date: date, note: note || 'Nachfassen' }), 'Erinnerung gesetzt'); reload(); }
     else { if (note) await run(() => api.post(`/projects/${project.id}/notes`, { text: note, kind: 'telefon' })); await setStatus(result); }
     setLater(false); setNote('');

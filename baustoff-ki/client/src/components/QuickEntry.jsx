@@ -7,6 +7,9 @@ import Icon from './Icon.jsx';
 import { calcPosition, POS_TYPES } from '../../../shared/pricing.js';
 import { fmtDate, fmtEUR, fmtNum, fmtQty, parseNum } from '../../../shared/format.js';
 
+/** Übernommener Preisvorschlag: aus einer Preisliste oder vom letzten Einkauf. */
+export const hintItem = (h) => ({ id: h.position_id, ek: h.price, supplier_id: h.supplier_id, from_history: h.date, from_list: h.list ? 1 : undefined });
+
 const COLS = ['ek', 'markup_pct', 'offer_note'];
 /** 2.1 → „2,10“; mehr als zwei Nachkommastellen bleiben sichtbar */
 const show = (v, money) => (v === null || v === undefined ? '' : (money && Math.round(v * 100) === v * 100 ? v.toFixed(2) : String(v)).replace('.', ','));
@@ -58,7 +61,7 @@ export default function QuickEntry({ lvId, positions, minMargin, hints, selected
     if (e.offer_note !== undefined && e.offer_note !== (p.offer_note || '')) item.offer_note = e.offer_note;
     if (Object.keys(item).length === 1) dropEdits(p.id); else save([item], { [p.id]: e });
   };
-  const takeHint = (h) => save([{ id: h.position_id, ek: h.price, from_history: h.date, supplier_id: h.supplier_id }]);
+  const takeHint = (h) => save([hintItem(h)]);
   const focus = (r, c) => { const el = refs.current[`${r}:${c}`]; if (el) { el.focus(); el.select?.(); } return Boolean(el); };
   const onKey = (e, r, c) => {
     if (e.key === 'Enter' || (e.key === 'ArrowDown' && COLS[c] !== 'offer_note')) { e.preventDefault(); if (!focus(r + 1, c)) e.currentTarget.blur(); }
@@ -92,7 +95,7 @@ export default function QuickEntry({ lvId, positions, minMargin, hints, selected
   );
   const hintBtn = (p, m) => {
     const h = m.ek === null && hints.get(p.id);
-    return h ? <button type="button" className="hint" title={`${h.text}${h.project_name ? ` · ${h.project_name}` : ''}`} onClick={() => takeHint(h)}>zuletzt <b>{fmtNum(h.price)} €</b> · {fmtDate(h.date)}</button> : null;
+    return h ? <button type="button" className="hint" title={`${h.supplier_name ? `${h.supplier_name}: ` : ''}${h.text}${h.project_name ? ` · ${h.project_name}` : ''}`} onClick={() => takeHint(h)}>{h.list ? 'Preisliste' : 'zuletzt'} <b>{fmtNum(h.price)} €</b> · {fmtDate(h.date)}</button> : null;
   };
   const flagOf = (p) => (p.flags || []).find((f) => !f.resolved && f.severity !== 'info');
   const meta = (p) => <>{p.pos_type !== 'N' && <Badge color="gray">{POS_TYPES[p.pos_type]}</Badge>} {[p.supplier_name || p.group_name].filter(Boolean).join('')}</>;

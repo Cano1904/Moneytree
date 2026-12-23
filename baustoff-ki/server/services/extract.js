@@ -60,14 +60,30 @@ export async function pdfLines(buf) {
   return { lines, pages, numPages: pages.length, hasText: lines.some((l) => l.text.replace(/[\s._-]/g, '').length > 3) };
 }
 
+/** CSV-Zeilen; Trennzeichen und Umbrüche in Anführungszeichen gehören zum Text. */
+function csvRows(text, sep) {
+  const rows = []; let row = []; let cell = ''; let quoted = false;
+  const push = () => { row.push(cell.trim()); cell = ''; };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) { if (ch !== '"') cell += ch; else if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; }
+    else if (ch === '"' && !cell.trim() && text.indexOf('"', i + 1) > 0) { quoted = true; cell = ''; }
+    else if (ch === sep) push();
+    else if (ch === '\n') { push(); rows.push(row); row = []; }
+    else if (ch !== '\r') cell += ch;
+  }
+  if (cell || row.length) { push(); rows.push(row); }
+  return rows;
+}
 /** Excel → Tabellenblätter mit Zeilen (Zellwerte als String/Number). */
 export async function excelRows(buf, kind = 'excel') {
   const wb = new ExcelJS.Workbook();
   if (kind === 'csv') {
-    const text = buf.toString('utf8');
-    const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
-    const rows = text.split(/\r?\n/).map((l) => l.split(sep).map((c) => c.replace(/^"|"$/g, '').trim()));
-    return [{ name: 'CSV', rows: rows.map((cells, i) => ({ row: i + 1, cells })) }];
+    let text = buf.toString('utf8').replace(/^\ufeff/, '');
+    if (text.includes('\ufffd')) text = new TextDecoder('windows-1252').decode(buf); // CSV aus deutschem Excel
+    const head = text.split('\n').slice(0, 5).join('\n');
+    const sep = [';', '\t', ','].reduce((a, b) => (head.split(b).length > head.split(a).length ? b : a));
+    return [{ name: 'CSV', rows: csvRows(text, sep).map((cells, i) => ({ row: i + 1, cells })) }];
   }
   await wb.xlsx.load(buf);
   return wb.worksheets.map((ws) => {

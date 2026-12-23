@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, docUrl, download } from '../api.js';
-import { Badge, Dropzone, Field, useAction, useAsk, useLoad } from '../components/ui.jsx';
+import { Badge, Dropzone, Empty, Field, Menu, Modal, copyText, useAction, useAsk, useLoad, useToast } from '../components/ui.jsx';
+import { PushToggle } from '../components/Bell.jsx';
+import { absUrl, mailto } from '../links.js';
 import Icon from '../components/Icon.jsx';
 import { useApp } from '../App.jsx';
 import { TEST } from '../testversion.js';
@@ -14,20 +16,21 @@ export default function Settings() {
   const { refreshCounts, isAdmin, reloadSettings } = useApp();
   useEffect(() => { if (data) setS(data); }, [data]);
   if (!s) return <div className="page muted">Lade …</div>;
-  if (!isAdmin) return <div className="page"><div className="head"><h1>Einstellungen</h1></div><div className="grid g2"><Team s={s} /><Password /></div></div>;
+  if (!isAdmin) return <div className="page"><div className="head"><h1>Einstellungen</h1></div><div className="grid g2" style={{ alignItems: 'start' }}><Team s={s} /><div className="stack"><PushToggle /><Password /></div></div></div>;
   const set = (k) => (e) => setS({ ...s, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
   const save = async () => {
-    const { ai, ...rest } = s;
+    const { ai, base, main, mail, mail_ready: ready, ...rest } = s;
     for (const k of ['default_markup', 'min_margin', 'vat_pct', 'followup_days', 'offer_validity_days']) rest[k] = Number(String(rest[k]).replace(',', '.'));
     const r = await run(() => api.put('/settings', rest), 'Einstellungen gespeichert');
     if (r) { setS(r); reload(); reloadSettings?.(); }
   };
-  const dirty = Object.keys(s).some((k) => k !== 'ai' && k !== 'registration_code' && String(s[k] ?? '') !== String(data[k] ?? ''));
+  const dirty = Object.keys(s).some((k) => !['ai', 'registration_code', 'mail', 'mail_ready'].includes(k) && String(s[k] ?? '') !== String(data[k] ?? ''));
   const F = ({ k, label, type = 'text' }) => <Field label={label}><input type={type} value={s[k] ?? ''} onChange={set(k)} /></Field>;
   return (
     <div className="page">
       <div className="head"><h1>Einstellungen</h1></div>
       <div className="grid g2" style={{ alignItems: 'start' }}>
+        <div className="stack">
         <div className="card stack">
           <h2>Firma (Deckblatt & Mails)</h2>
           {F({ k: 'company_name', label: 'Firmenname' })}
@@ -37,13 +40,6 @@ export default function Settings() {
           <Field label="Angebotsbedingungen (Fußzeile Deckblatt)"><textarea value={s.offer_terms || ''} onChange={set('offer_terms')} /></Field>
           <Field label="Signatur Angebotsmail"><textarea value={s.signature || ''} onChange={set('signature')} /></Field>
         </div>
-        <div className="stack">
-          {!TEST && <>
-          <Team s={s} onCode={(c) => setS({ ...s, registration_code: c })} />
-          <PortalUsers on={Boolean(s.portal_enabled)} toggle={set('portal_enabled')} />
-          <Password />
-          <MobileSetup />
-          </>}
           <div className="card stack">
             <h2>Kalkulation & Ablauf</h2>
             <div className="grid g3">
@@ -68,8 +64,20 @@ export default function Settings() {
               <Field label="Gründlichkeit"><select value={s.ai_effort} onChange={set('ai_effort')}><option value="low">schnell</option><option value="medium">ausgewogen</option><option value="high">gründlich</option></select></Field>
             </div>
             <label className="row"><input type="checkbox" checked={s.ai_enabled !== false} onChange={set('ai_enabled')} /> KI verwenden</label>
+            <AiTest dirty={dirty} />
           </div>
           )}
+        </div>
+        <div className="stack">
+          {!TEST && <>
+          <Team s={s} onCode={(c) => setS({ ...s, registration_code: c })} />
+          <PortalUsers on={Boolean(s.portal_enabled)} toggle={set('portal_enabled')} />
+          <PushToggle />
+          <Password />
+          <MobileSetup />
+          {s.main && <Mailserver mail={s.mail} onChange={reload} />}
+          {s.main && <Betriebe />}
+          </>}
           <div className="card stack">
             <h2>Daten</h2>
             <div className="row">
@@ -114,6 +122,7 @@ function Team({ s, onCode }) {
   const [run] = useAction();
   const ask = useAsk();
   const patch = async (u, b, msg) => { await run(() => api.patch(`/users/${u.id}`, b), msg); users.reload(); };
+  const [link, makeLink] = useResetLink();
   return (
     <div className="card stack">
       <div className="sechead"><h2>Team</h2>{isAdmin && <button className="btn sm" onClick={() => setNu({ name: '', email: '', role: 'innendienst', password: '' })}><Icon name="plus" size={15} /> Mitarbeiter</button>}</div>
@@ -132,11 +141,18 @@ function Team({ s, onCode }) {
           <div className="grow"><b>{u.name}</b>{u.id === user.id && <span className="muted small"> (Sie)</span>}<div className="muted small">{u.email}{u.last_login ? ` · zuletzt ${new Date(u.last_login + 'Z').toLocaleDateString('de-DE')}` : ''}</div></div>
           {isAdmin && u.id !== user.id ? <>
             <select style={{ width: 140, minHeight: 34, padding: '4px 8px' }} value={u.role} onChange={(e) => patch(u, { role: e.target.value }, 'Rolle geändert')}>{ROLE_OPTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-            <button className="btn sm" onClick={async () => { const pw = await ask({ title: `Neues Passwort für ${u.name}`, text: 'Diese Person wird danach überall abgemeldet und meldet sich mit dem neuen Passwort an.', input: 'Passwort (mind. 8 Zeichen)', ok: 'Passwort setzen' }); if (pw) patch(u, { password: pw }, 'Passwort gesetzt'); }}>Passwort</button>
-            <button className="btn sm" onClick={() => patch(u, { active: u.active ? 0 : 1 }, u.active ? 'Deaktiviert' : 'Aktiviert')}>{u.active ? 'Sperren' : 'Freigeben'}</button>
+            <Menu className="ghost sm" title={`Mehr zu ${u.name}`} items={[
+              { label: 'Link für neues Passwort', icon: 'lock', onClick: () => makeLink(u) },
+              { label: u.active ? 'Sperren' : 'Freigeben', icon: u.active ? 'x' : 'check', onClick: () => patch(u, { active: u.active ? 0 : 1 }, u.active ? 'Gesperrt' : 'Freigegeben') },
+            ]} />
+            {u.role !== 'admin' && <div className="rights">
+              <label className="checkline"><input type="checkbox" checked={u.see_ek !== 0} onChange={(e) => patch(u, { see_ek: e.target.checked ? 1 : 0 }, 'Rechte geändert')} /><span>sieht Einkaufspreise und Marge</span></label>
+              <label className="checkline"><input type="checkbox" checked={!u.own_only} onChange={(e) => patch(u, { own_only: e.target.checked ? 0 : 1 }, 'Rechte geändert')} /><span>sieht alle Kunden und LVs, nicht nur die eigenen</span></label>
+            </div>}
           </> : <span className="chip">{u.role_label}</span>}
         </div>
       ))}</div>
+      {link}
       {nu && (
         <div className="stack" style={{ borderTop: '1px solid var(--line)', paddingTop: 12 }}>
           <div className="grid g2">
@@ -157,7 +173,7 @@ function PortalUsers({ on, toggle }) {
   const { data, reload } = useLoad('/portal-users');
   const [q, setQ] = useState('');
   const [run] = useAction();
-  const ask = useAsk();
+  const [link, makeLink] = useResetLink();
   const patch = async (u, b, msg) => { if (await run(() => api.patch(`/portal-users/${u.id}`, b), msg)) reload(); };
   const list = (data || []).filter((u) => !q || `${u.name} ${u.company || ''} ${u.email}`.toLowerCase().includes(q.toLowerCase()));
   return (
@@ -167,9 +183,10 @@ function PortalUsers({ on, toggle }) {
       {data?.length > 8 && <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Kundenkonto suchen" />}
       {data?.length ? <div className="list">{list.slice(0, 30).map((u) => (
         <div key={u.id} className="row" style={{ opacity: u.active ? 1 : 0.5 }}><div className="grow"><b>{u.company || u.name}</b><div className="muted small">{u.name} · {u.email}</div></div>
-          <button className="btn sm" onClick={async () => { const pw = await ask({ title: `Neues Passwort für ${u.name}`, text: 'Bitte vorher prüfen, dass wirklich dieser Kunde danach fragt.', input: 'Neues Passwort (mind. 8 Zeichen)', ok: 'Setzen' }); if (pw) patch(u, { password: pw }, 'Passwort gesetzt'); }}>Passwort</button>
+          <button className="btn sm" onClick={() => makeLink(u)}>Neues Passwort</button>
           <button className="btn sm" onClick={() => patch(u, { active: u.active ? 0 : 1 }, u.active ? 'Gesperrt' : 'Freigegeben')}>{u.active ? 'Sperren' : 'Freigeben'}</button></div>
       ))}</div> : <div className="muted small">Noch keine Kundenkonten. Kunden laden Sie in der Kundenakte ein.</div>}
+      {link}
     </div>
   );
 }
@@ -183,6 +200,88 @@ function Password() {
       <Field label="Aktuelles Passwort"><input type="password" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
       <Field label="Neues Passwort"><input type="password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} placeholder="mind. 8 Zeichen" /></Field>
       <button className="btn primary" disabled={busy || !f.current || !f.password} onClick={async () => { const r = await run(() => api.post('/auth/password', f), 'Passwort geändert'); if (r) setF({ current: '', password: '' }); }}>Ändern</button>
+    </div>
+  );
+}
+
+/** Link erzeugen und weitergeben, mit dem jemand selbst ein neues Passwort setzt. */
+function useResetLink() {
+  const [x, setX] = useState(null);
+  const [run] = useAction();
+  const make = async (u) => { const r = await run(() => api.post(`/users/${u.id}/reset-link`)); if (r) setX({ u, url: absUrl(r.link) }); };
+  return [x && <LinkDialog title={`Neues Passwort für ${x.u.name}`} text="Bitte nur an diese Person schicken. Der Link gilt 24 Stunden und nur einmal. Das bisherige Passwort bleibt gültig, bis ein neues gesetzt ist." url={x.url} to={x.u.email} subject="Ihr neues Passwort für Emca" body={`Guten Tag ${x.u.name},\n\nüber diesen Link setzen Sie ein neues Passwort (gilt 24 Stunden):\n${x.url}\n\nFreundliche Grüße`} onClose={() => setX(null)} />, make];
+}
+function LinkDialog({ title, text, url, to, subject, body, onClose }) {
+  const toast = useToast();
+  return (
+    <Modal title={title} onClose={onClose} footer={<><button className="btn" onClick={async () => { if (await copyText(url)) toast('Link kopiert', 'ok'); }}><Icon name="copy" /> Link kopieren</button><a className="btn primary" href={mailto(to, subject, body)}><Icon name="mail" /> Mail vorbereiten</a></>}>
+      <p>{text}</p>
+      <input readOnly value={url} aria-label="Link" onFocus={(e) => e.target.select()} />
+    </Modal>
+  );
+}
+
+function AiTest({ dirty }) {
+  const [r, setR] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const test = async () => { setBusy(true); setR(null); try { const x = await api.post('/ai/test'); setR(x.ok ? { ok: true, text: `Die KI antwortet richtig (${String(x.seconds).replace('.', ',')} Sekunden).` } : { text: 'Die KI antwortet, hat die Testzeile aber falsch gelesen. Bitte ein anderes Modell oder „gründlich“ einstellen.' }); } catch (e) { setR({ text: e.message }); } finally { setBusy(false); } };
+  return (
+    <>
+      <div className="row"><button className="btn" disabled={busy || dirty} onClick={test}><Icon name="sparkles" size={16} /> {busy ? 'Wird getestet …' : 'KI testen'}</button><span className="muted small">{dirty ? 'Bitte erst speichern.' : 'Schickt eine kurze Testzeile. Kostet Bruchteile eines Cents.'}</span></div>
+      {r && <div className={`callout ${r.ok ? 'good' : 'err'}`}>{r.text}</div>}
+    </>
+  );
+}
+
+/** Eigener Mailversand, damit „Passwort vergessen“ ohne Hilfe funktioniert. */
+function Mailserver({ mail, onChange }) {
+  const [f, setF] = useState(null);
+  const [run, busy] = useAction();
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  return (
+    <div className="card stack">
+      <h2>Mailversand {mail ? <Badge color="green">eingerichtet</Badge> : <Badge>aus</Badge>}</h2>
+      <div className="muted small">Nur für „Passwort vergessen“. Mit eigenem Mailserver kommt der Link automatisch, sonst bekommen die Administratoren eine Meldung und geben den Link weiter. Angebote und Bestellungen verschicken Sie weiterhin selbst.</div>
+      {!f ? <div className="row"><button className="btn" onClick={() => setF({ host: mail?.host || '', port: mail?.port || 587, user: mail?.user || '', from: mail?.from || '', pass: '' })}>{mail ? 'Ändern' : 'Einrichten'}</button>{mail && <><button className="btn" disabled={busy} onClick={() => run(() => api.post('/mail/test'), (r) => `Testmail an ${r.to} gesendet`)}>Testmail an mich</button><button className="btn ghost" onClick={async () => { if (await run(() => api.put('/mail', {}), 'Mailversand ausgeschaltet')) onChange(); }}>Ausschalten</button></>}</div>
+        : <>
+          <div className="grid g2">
+            <Field label="Mailserver (SMTP)"><input value={f.host} onChange={set('host')} placeholder="smtp.firma.de" autoComplete="off" /></Field>
+            <Field label="Port"><select value={f.port} onChange={set('port')}><option value={587}>587 (üblich)</option><option value={465}>465</option><option value={2525}>2525</option><option value={25}>25</option></select></Field>
+            <Field label="Benutzername"><input value={f.user} onChange={set('user')} autoComplete="off" /></Field>
+            <Field label="Passwort"><input type="password" value={f.pass} onChange={set('pass')} autoComplete="new-password" placeholder={mail?.has_pass ? 'unverändert' : ''} /></Field>
+            <Field label="Absender"><input type="email" value={f.from} onChange={set('from')} placeholder="emca@firma.de" /></Field>
+          </div>
+          <div className="row"><button className="btn primary" disabled={busy || !f.host || !f.from} onClick={async () => { if (await run(() => api.put('/mail', f), 'Gespeichert. Bitte eine Testmail schicken.')) { setF(null); onChange(); } }}>Speichern</button><button className="btn ghost" onClick={() => setF(null)}>Abbrechen</button></div>
+        </>}
+    </div>
+  );
+}
+
+/** Weitere Betriebe in derselben Installation, jeder mit eigenen Daten. */
+function Betriebe() {
+  const { data, reload } = useLoad('/betriebe');
+  const [f, setF] = useState(null);
+  const [link, setLink] = useState(null);
+  const [run, busy] = useAction();
+  const ask = useAsk();
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const show = (b, url) => setLink({ name: b.name, url: absUrl(url), to: b.email });
+  return (
+    <div className="card stack">
+      <div className="sechead"><h2>Weitere Betriebe</h2><button className="btn sm" onClick={() => setF({ name: '', admin_name: '', email: '' })}><Icon name="plus" size={15} /> Betrieb</button></div>
+      <div className="muted small">Jeder Betrieb hat eigene Kunden, Preise, Mitarbeiter und Dateien. Niemand sieht die Daten des anderen, auch Sie nicht.</div>
+      {data?.length ? <div className="list">{data.map((b) => (
+        <div key={b.slug} className="row" style={{ opacity: b.active ? 1 : 0.55 }}><div className="grow"><b>{b.name}</b><div className="muted small">{b.last ? `${b.users} Mitarbeiter` : 'noch nicht eingerichtet'} · {location.host}{b.link}</div></div>
+          <Menu className="ghost sm" title={`Mehr zu ${b.name}`} items={[
+            { label: 'Startadresse kopieren', icon: 'copy', onClick: () => run(() => copyText(absUrl(b.link)), 'Kopiert') },
+            !b.last && { label: 'Einrichtungslink neu erstellen', icon: 'lock', onClick: async () => { const r = await run(() => api.post(`/betriebe/${b.slug}/link`)); if (r) show(b, r.link); } },
+            { label: b.active ? 'Sperren' : 'Freigeben', icon: b.active ? 'x' : 'check', danger: Boolean(b.active), onClick: async () => { if (!b.active || await ask({ title: `${b.name} sperren?`, text: 'Niemand aus diesem Betrieb kann sich dann anmelden. Die Daten bleiben erhalten.', ok: 'Sperren', danger: true })) { await run(() => api.patch(`/betriebe/${b.slug}`, { active: b.active ? 0 : 1 })); reload(); } } },
+          ]} /></div>
+      ))}</div> : <Empty>Noch keine weiteren Betriebe.</Empty>}
+      {f && <Modal title="Neuer Betrieb" onClose={() => setF(null)} footer={<><button className="btn" onClick={() => setF(null)}>Abbrechen</button><button className="btn primary" disabled={busy || !f.name.trim() || !f.admin_name.trim() || !f.email.trim()} onClick={async () => { const r = await run(() => api.post('/betriebe', f), 'Betrieb angelegt'); if (r) { show(f, r.link); setF(null); reload(); } }}>Anlegen</button></>}>
+        <div className="stack"><Field label="Firma"><input autoFocus value={f.name} onChange={set('name')} /></Field><Field label="Administrator (Vor- und Nachname)"><input value={f.admin_name} onChange={set('admin_name')} /></Field><Field label="E-Mail des Administrators"><input type="email" value={f.email} onChange={set('email')} /></Field></div>
+      </Modal>}
+      {link && <LinkDialog title={`${link.name} einrichten`} text="Diesen Link an den Administrator schicken. Damit legt er sein Passwort fest und startet. Er gilt 14 Tage." url={link.url} to={link.to} subject="Ihr Zugang zu Emca" body={`Guten Tag,\n\nIhr Zugang für ${link.name} ist vorbereitet. Über diesen Link legen Sie Ihr Passwort fest (gilt 14 Tage):\n${link.url}\n\nFreundliche Grüße`} onClose={() => setLink(null)} />}
     </div>
   );
 }

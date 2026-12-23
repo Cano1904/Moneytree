@@ -1,6 +1,7 @@
 // Kleiner Express-Ersatz: genau der Umfang, den die Server-Routen nutzen
 const muster = (p, ende) => {
   if (p instanceof RegExp) return { re: p, keys: [] };
+  if (Array.isArray(p)) return muster(p[0], ende);
   const keys = [];
   const src = p === '/' && !ende ? '' : p.replace(/[.]/g, '\\.').replace(/:(\w+)/g, (_, k) => { keys.push(k); return '([^/]+)'; });
   return { re: new RegExp(`^${src}${ende ? '/?$' : '(?=/|$)'}`), keys };

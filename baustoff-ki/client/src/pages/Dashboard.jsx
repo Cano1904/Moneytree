@@ -8,6 +8,7 @@ import { useApp } from '../App.jsx';
 import { PHASES } from '../../../shared/status.js';
 import { NOTE_STATUS } from '../../../shared/fieldNote.js';
 import { fmtEUR, fmtDate } from '../../../shared/format.js';
+import { OrderRow } from './Orders.jsx';
 
 const STEP_ICON = { lv: 'upload', preise: 'euro', warten: 'clock', angebot: 'file', angebot_neu: 'refresh', senden: 'send', nachfassen: 'phone' };
 const dayDiff = (iso) => Math.round((new Date(`${iso}T00:00`) - new Date(new Date().toDateString())) / 864e5);
@@ -15,7 +16,7 @@ const when = (iso) => { const d = dayDiff(iso); return d < -1 ? `seit ${-d} Tage
 
 export default function Dashboard() {
   const { data, reload } = useLoad('/dashboard');
-  const { user, openNewLv, openFieldNote, fieldTick, isAdmin, refreshCounts } = useApp();
+  const { user, openNewLv, openFieldNote, fieldTick, isAdmin, refreshCounts, canEk } = useApp();
   const outside = user.role === 'aussendienst';
   const notes = useLoad(outside ? '/field-notes?mine=1' : '/field-notes', [fieldTick]);
   const nav = useNavigate();
@@ -27,11 +28,13 @@ export default function Dashboard() {
   const hour = new Date().getHours();
   const greet = hour < 11 ? 'Guten Morgen' : hour < 18 ? 'Guten Tag' : 'Guten Abend';
   const empty = !Object.keys(data.statusCounts).length;
-  const list = data.todo.filter((p) => !mine || p.owner_id === user.id);
+  const list = (canEk ? data.todo : []).filter((p) => !mine || p.owner_id === user.id);
   const act = list.filter((p) => !p.step.waiting || p.late);
   const wait = list.filter((p) => p.step.waiting && !p.late);
   const shown = all ? act : act.slice(0, 8);
   const field = (notes.data || []).filter((x) => outside || !x.mine);
+  const orders = data.orders.projects.filter((p) => !mine || p.owner_id === user.id);
+  const orderJobs = !canEk ? 0 : orders.filter((p) => ['bestellen', 'mangel'].includes(p.progress.step)).length;
   const n = Object.fromEntries(data.phases.map((p) => [p.id, p.n]));
   const row = (p) => (
     <Link key={p.id} to={`/projekte/${p.id}?tab=${p.step.tab}`} className={`todo ${p.step.urgent || (p.deadline && dayDiff(p.deadline) <= 1) ? 'hot' : ''}`}>
@@ -57,7 +60,7 @@ export default function Dashboard() {
         <div className="hero-inner">
           <div>
             <h1>{greet}, {user.name.split(' ')[0]}</h1>
-            <p>{over ? 'Datei loslassen – das LV wird eingelesen.' : empty ? 'Laden Sie Ihr erstes LV hoch – Emca liest die Positionen aus.' : act.length ? `${act.length} ${act.length === 1 ? 'LV wartet' : 'LVs warten'} auf Sie.` : 'Alles erledigt – im Moment wartet nichts auf Sie.'}</p>
+            <p>{over ? 'Datei loslassen – das LV wird eingelesen.' : empty ? 'Laden Sie Ihr erstes LV hoch – Emca liest die Positionen aus.' : act.length ? `${act.length} ${act.length === 1 ? 'LV wartet' : 'LVs warten'} auf Sie.` : orderJobs ? `${orderJobs} ${orderJobs === 1 ? 'Auftrag braucht' : 'Aufträge brauchen'} Sie.` : 'Alles erledigt – im Moment wartet nichts auf Sie.'}</p>
           </div>
           {outside ? <div className="row"><button className="btn primary big-hero" onClick={() => openFieldNote()}><Icon name="send" /> Ans Büro schicken</button><button className="btn big-hero" onClick={() => openNewLv()}>LV hochladen</button></div> : <button className="btn primary big-hero" onClick={() => openNewLv()}><Icon name="upload" /> Neues LV hochladen</button>}
         </div>
@@ -88,12 +91,16 @@ export default function Dashboard() {
               ))}
             </div>
           )}
-          <div className="card" style={{ padding: 0 }}>
+          {orders.length > 0 && <div className="card" style={{ padding: 0 }}>
+            <div className="listhead"><h2>Aufträge</h2><Link to="/auftraege">Lieferungen ansehen</Link></div>
+            {orders.slice(0, 4).map((p) => <OrderRow key={p.id} p={p} />)}
+          </div>}
+          {canEk && <div className="card" style={{ padding: 0 }}>
             <div className="listhead"><h2>Das steht an</h2>{data.todo.some((p) => p.owner_id !== user.id) && <label className="row small"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> nur meine</label>}</div>
             {shown.map(row)}
             {!act.length && <div className="empty"><Icon name="check" /> Nichts zu tun.</div>}
             {act.length > shown.length && <button className="btn ghost morebtn" onClick={() => setAll(true)}>{act.length - shown.length} weitere anzeigen</button>}
-          </div>
+          </div>}
           {wait.length > 0 && (
             <div className="card" style={{ padding: 0 }}>
               <div className="listhead"><h2>Wartet auf andere</h2><Badge color="gray">{wait.length}</Badge></div>

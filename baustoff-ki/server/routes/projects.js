@@ -1,15 +1,20 @@
 // Kunden, Projekte (digitale Projektakte), Dokumente, Notizen, Verlauf
 import { Router } from 'express';
 import multer from 'multer';
-import { all, get, insert, update, run, audit, parseJsonCols, getSettings } from '../db.js';
+import { all, get, insert, update, run, audit, parseJsonCols, getSettings, keepScope } from '../db.js';
 import { saveDocument, readDocument, uid, must, bad, sendFile, nextProjectNumber } from '../util.js';
 import { mimeFor } from '../services/extract.js';
 import { calcTotals } from '../../shared/pricing.js';
 import { PROJECT_STATUS, PHASES, FINAL_STATUS } from '../../shared/status.js';
 import { loadPositions, projectTotals, MISSING_SQL, WAITING_SQL } from '../util.js';
 import { requireAdmin } from '../auth.js';
+import { notify } from '../services/notify.js';
+import { ownCustomers, ownProjects } from '../rights.js';
+import { LOST_REASONS } from '../../shared/order.js';
 
-export const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } });
+const files = multer({ storage: multer.memoryStorage(), limits: { fileSize: 60 * 1024 * 1024 } });
+/** Datei-Upload; danach geht es im selben Betrieb weiter. */
+export const upload = { single: (n) => keepScope(files.single(n)), array: (n, max) => keepScope(files.array(n, max)) };
 export const fixName = (f) => Buffer.from(f.originalname, 'latin1').toString('utf8');
 const r = Router();
 
@@ -37,8 +42,8 @@ function customerStats(projects) {
 
 r.get('/customers', (req, res) => {
   const q = `%${req.query.q || ''}%`;
-  const customers = all('SELECT * FROM customers WHERE name LIKE ? OR contact LIKE ? OR email LIKE ? ORDER BY name LIMIT 500', q, q, q);
-  const projects = all(`${CUSTOMER_PROJECTS} WHERE p.customer_id IS NOT NULL`);
+  const customers = all(`SELECT c.*, u.name owner_name FROM customers c LEFT JOIN users u ON u.id = c.owner_id WHERE (c.name LIKE ? OR c.contact LIKE ? OR c.email LIKE ?) AND ${ownCustomers(req.user)} ORDER BY c.name LIMIT 500`, q, q, q);
+  const projects = all(`${CUSTOMER_PROJECTS} WHERE p.customer_id IS NOT NULL AND ${ownProjects(req.user)}`);
   for (const c of customers) c.stats = customerStats(projects.filter((p) => p.customer_id === c.id));
   if (req.query.sort === 'umsatz') customers.sort((a, b) => b.stats.revenue + b.stats.pipeline - (a.stats.revenue + a.stats.pipeline));
   res.json(customers);
@@ -46,7 +51,7 @@ r.get('/customers', (req, res) => {
 r.get('/customers/:id', (req, res) => {
   const c = must(get('SELECT * FROM customers WHERE id = ?', req.params.id), 'Kunde');
   const s = getSettings();
-  c.projects = all(`${CUSTOMER_PROJECTS} WHERE p.customer_id = ? ORDER BY p.updated_at DESC`, c.id);
+  c.projects = all(`${CUSTOMER_PROJECTS} WHERE p.customer_id = ? AND ${ownProjects(req.user)} ORDER BY p.updated_at DESC`, c.id);
   c.stats = customerStats(c.projects);
   for (const p of c.projects) {
     p.lvs = all('SELECT id, name, format, created_at FROM lvs WHERE project_id = ? ORDER BY id', p.id).map((lv) => {
@@ -58,17 +63,19 @@ r.get('/customers/:id', (req, res) => {
 });
 r.post('/customers', (req, res) => {
   if (!req.body.name?.trim()) throw bad('Name fehlt');
-  const id = insert('customers', { name: req.body.name.trim(), contact: req.body.contact, email: req.body.email, phone: req.body.phone, address: req.body.address, notes: req.body.notes });
+  const id = insert('customers', { name: req.body.name.trim(), contact: req.body.contact, email: req.body.email, phone: req.body.phone, address: req.body.address, notes: req.body.notes, owner_id: uid(req) });
   res.json(get('SELECT * FROM customers WHERE id = ?', id));
 });
 r.patch('/customers/:id', (req, res) => {
-  update('customers', req.params.id, req.body, ['name', 'contact', 'email', 'phone', 'address', 'notes']);
+  const who = req.body?.owner_id;
+  if (who) must(get("SELECT id FROM users WHERE id = ? AND role != 'kunde'", who), 'Mitarbeiter');
+  update('customers', req.params.id, req.body, ['name', 'contact', 'email', 'phone', 'address', 'notes', 'owner_id']);
   res.json(get('SELECT * FROM customers WHERE id = ?', req.params.id));
 });
 
 // ---------- Projekte ----------
 r.get('/projects', (req, res) => {
-  const where = [], p = [];
+  const where = [ownProjects(req.user)], p = [];
   const phase = PHASES.find((x) => x.id === req.query.phase);
   if (phase) { where.push(`p.status IN (${phase.status.map(() => '?').join(',')})`); p.push(...phase.status); }
   if (req.query.status) { where.push('p.status = ?'); p.push(req.query.status); }
@@ -83,18 +90,20 @@ r.get('/projects', (req, res) => {
   res.json(rows);
 });
 
+const assigned = (req, id, name, to) => notify(to, { kind: 'projekt', title: `Neu für Sie: ${name}`, text: `${req.user.name} hat Ihnen das LV zugewiesen.`, url: `/projekte/${id}` });
 r.post('/projects', (req, res) => {
   const b = req.body;
   if (!b.name?.trim()) throw bad('Projektname fehlt');
   let customerId = b.customer_id || null;
   if (!customerId && b.customer_name?.trim()) {
-    customerId = get('SELECT id FROM customers WHERE name = ?', b.customer_name.trim())?.id || insert('customers', { name: b.customer_name.trim(), contact: b.contact_name, email: b.contact_email, phone: b.contact_phone });
+    customerId = get('SELECT id FROM customers WHERE name = ?', b.customer_name.trim())?.id || insert('customers', { name: b.customer_name.trim(), contact: b.contact_name, email: b.contact_email, phone: b.contact_phone, owner_id: uid(req) });
   }
   const id = insert('projects', {
     number: b.number || nextProjectNumber(), name: b.name.trim(), customer_id: customerId, contact_name: b.contact_name, contact_email: b.contact_email,
     contact_phone: b.contact_phone, site: b.site, mode: b.mode === 'hochbau' ? 'hochbau' : 'galabau', due_date: b.due_date, notes: b.notes, created_by: uid(req), owner_id: b.owner_id || uid(req),
   });
   audit({ userId: uid(req), projectId: id, entity: 'project', entityId: id, action: 'angelegt' });
+  if (b.owner_id && Number(b.owner_id) !== uid(req)) assigned(req, id, b.name.trim(), b.owner_id);
   res.json(get('SELECT * FROM projects WHERE id = ?', id));
 });
 
@@ -121,10 +130,15 @@ r.patch('/projects/:id', (req, res) => {
   if (b.customer_name !== undefined && !b.customer_id) {
     b.customer_id = b.customer_name.trim() ? get('SELECT id FROM customers WHERE name = ?', b.customer_name.trim())?.id || insert('customers', { name: b.customer_name.trim() }) : null;
   }
-  update('projects', p.id, b, ['name', 'number', 'customer_id', 'contact_name', 'contact_email', 'contact_phone', 'site', 'mode', 'status', 'due_date', 'notes', 'cover_document_id', 'owner_id']);
+  if (b.lost_reason && !LOST_REASONS.some((x) => x.id === b.lost_reason)) throw bad('Unbekannter Grund');
+  if (b.status && b.status !== 'verloren') { b.lost_reason = null; b.lost_note = null; }
+  if (b.owner_id) must(get("SELECT id FROM users WHERE id = ? AND role != 'kunde'", b.owner_id), 'Mitarbeiter');
+  update('projects', p.id, b, ['name', 'number', 'customer_id', 'contact_name', 'contact_email', 'contact_phone', 'site', 'mode', 'status', 'due_date', 'notes', 'cover_document_id', 'owner_id', 'lost_reason', 'lost_note']);
+  if (b.owner_id && b.owner_id !== p.owner_id && b.owner_id !== uid(req)) assigned(req, p.id, p.name, b.owner_id);
   if (b.status && b.status !== p.status) {
     run('UPDATE projects SET status_changed_at = CURRENT_TIMESTAMP WHERE id = ?', p.id);
     audit({ userId: uid(req), projectId: p.id, entity: 'project', entityId: p.id, action: 'status', details: { from: p.status, to: b.status } });
+    if (b.status !== 'auftrag') run('UPDATE projects SET order_done = NULL WHERE id = ?', p.id);
     // Entschieden → offene Wiedervorlagen erledigen, sonst wird weiter ans Nachfassen erinnert
     if (FINAL_STATUS.includes(b.status)) run("UPDATE followups SET status = 'erledigt', result = ?, done_at = ? WHERE project_id = ? AND status = 'offen'", b.status, new Date().toISOString(), p.id);
   }
@@ -172,7 +186,7 @@ r.get('/documents/:id/download', (req, res) => {
 r.patch('/documents/:id', (req, res) => { update('documents', req.params.id, req.body, ['category', 'note']); res.json(get('SELECT * FROM documents WHERE id = ?', req.params.id)); });
 r.delete('/documents/:id', (req, res) => {
   const d = must(get('SELECT * FROM documents WHERE id = ?', req.params.id), 'Dokument');
-  if (['lv_original', 'angebot', 'lieferantenangebot'].includes(d.category)) throw bad('Originale, Angebote und Lieferantenangebote werden revisionssicher archiviert und können nicht gelöscht werden');
+  if (['lv_original', 'angebot', 'lieferantenangebot', 'lieferschein'].includes(d.category)) throw bad('Originale, Angebote, Lieferscheine und Lieferantenangebote werden revisionssicher archiviert und können nicht gelöscht werden');
   run('DELETE FROM documents WHERE id = ?', d.id);
   audit({ userId: uid(req), projectId: d.project_id, entity: 'document', entityId: d.id, action: 'gelöscht', details: { filename: d.filename } });
   res.json({ ok: true });

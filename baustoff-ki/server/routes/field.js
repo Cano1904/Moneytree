@@ -8,6 +8,9 @@ import { createLv, importLv } from './lv.js';
 import { NOTE_STATUS, TOPICS } from '../../shared/fieldNote.js';
 import { phaseOf } from '../../shared/status.js';
 
+import { notify, office } from '../services/notify.js';
+import { ownNotes } from '../rights.js';
+
 const r = Router();
 const cut = (v, n) => String(v ?? '').trim().slice(0, n) || null;
 const note = (id) => must(get('SELECT * FROM field_notes WHERE id = ?', id), 'Übergabe');
@@ -29,14 +32,14 @@ const one = (req, id) => view(get(`${BASE} WHERE n.id = ?`, id), req.user.id);
 const UNREAD = 'EXISTS (SELECT 1 FROM field_messages m WHERE m.note_id = n.id AND m.user_id IS NOT ? AND ((n.user_id = ? AND m.id > n.author_seen) OR (n.user_id IS NOT ? AND m.user_id = n.user_id AND m.id > n.office_seen)))';
 r.get('/field-notes', (req, res) => {
   const done = req.query.done === '1';
-  res.json(all(`${BASE} WHERE ${done ? "n.status = 'erledigt'" : `(n.status != 'erledigt' OR ${UNREAD})`} ${req.query.mine === '1' ? 'AND n.user_id = ?' : ''} ORDER BY ${done ? 'n.done_at DESC' : "COALESCE(n.due_date, '9999'), n.id"} LIMIT 200`, ...(done ? [] : [req.user.id, req.user.id, req.user.id]), ...(req.query.mine === '1' ? [req.user.id] : [])).map((n) => view(n, req.user.id)));
+  res.json(all(`${BASE} WHERE ${done ? "n.status = 'erledigt'" : `(n.status != 'erledigt' OR ${UNREAD})`} ${req.query.mine === '1' ? 'AND n.user_id = ?' : ''} AND ${ownNotes(req.user)} ORDER BY ${done ? 'n.done_at DESC' : "COALESCE(n.due_date, '9999'), n.id"} LIMIT 200`, ...(done ? [] : [req.user.id, req.user.id, req.user.id]), ...(req.query.mine === '1' ? [req.user.id] : [])).map((n) => view(n, req.user.id)));
 });
 /** Zahlen für Menü und Übersicht: offene Arbeit fürs Büro, neue Antworten für den Absender. */
-export const fieldCounts = (me) => ({
-  open: get("SELECT COUNT(*) n FROM field_notes WHERE status = 'offen' AND user_id IS NOT ?", me).n,
-  replies: get(`SELECT COUNT(*) n FROM field_notes n WHERE ${UNREAD}`, me, me, me).n,
+export const fieldCounts = (u) => ({
+  open: get(`SELECT COUNT(*) n FROM field_notes n WHERE n.status = 'offen' AND n.user_id IS NOT ? AND ${ownNotes(u)}`, u.id).n,
+  replies: get(`SELECT COUNT(*) n FROM field_notes n WHERE ${UNREAD} AND ${ownNotes(u)}`, u.id, u.id, u.id).n,
 });
-r.get('/field-counts', (req, res) => res.json(fieldCounts(req.user.id)));
+r.get('/field-counts', (req, res) => res.json(fieldCounts(req.user)));
 r.post('/field-notes', upload.array('files', 12), (req, res) => {
   const b = req.body || {};
   const files = req.files || [];
@@ -53,6 +56,7 @@ r.post('/field-notes', upload.array('files', 12), (req, res) => {
     insert('field_note_files', { note_id: id, document_id: saveDocument({ buf: f.buffer, filename, mime, projectId: project?.id ?? null, category: 'anhang', note: 'vom Außendienst', userId: uid(req) }) });
   }
   audit({ userId: uid(req), projectId: project?.id ?? null, entity: 'field_note', entityId: id, action: 'Übergabe ans Büro' });
+  notify(office(uid(req)), { kind: 'uebergabe', title: `Neue Übergabe von ${req.user.name}`, text: [cust?.name ?? name, b.topic, text].filter(Boolean).join(' · '), url: '/uebergaben' });
   res.json(one(req, id));
 });
 const markSeen = (n, req) => run(`UPDATE field_notes SET ${n.user_id === req.user.id ? 'author_seen' : 'office_seen'} = COALESCE((SELECT MAX(id) FROM field_messages WHERE note_id = ?), 0) WHERE id = ?`, n.id, n.id);
@@ -64,6 +68,8 @@ r.patch('/field-notes/:id', (req, res) => {
   if (who !== undefined) { set.assignee_id = who ? must(get("SELECT id FROM users WHERE id = ? AND active = 1 AND role != 'kunde'", who), 'Mitarbeiter').id : null; if (who && n.status === 'offen' && !set.status) set.status = 'in_arbeit'; }
   update('field_notes', n.id, set);
   if (status === 'erledigt') markSeen(n, req);
+  if (who && Number(who) !== uid(req) && Number(who) !== n.assignee_id) notify(who, { kind: 'uebergabe', title: `Übergabe für Sie: ${n.customer_name || n.topic}`, text: n.text, url: '/uebergaben' });
+  if (status === 'erledigt' && n.status !== 'erledigt' && n.user_id !== uid(req)) notify(n.user_id, { kind: 'uebergabe', title: `Erledigt: ${n.customer_name || n.topic}`, text: `${req.user.name} hat Ihre Übergabe abgeschlossen.`, url: '/uebergaben' });
   res.json(one(req, n.id));
 });
 r.post('/field-notes/:id/messages', (req, res) => {
@@ -72,6 +78,7 @@ r.post('/field-notes/:id/messages', (req, res) => {
   if (!text) throw bad('Bitte Text eingeben');
   const id = insert('field_messages', { note_id: n.id, user_id: uid(req), text });
   run(`UPDATE field_notes SET ${n.user_id === req.user.id ? 'author_seen' : 'office_seen'} = ? WHERE id = ?`, id, n.id);
+  notify(n.user_id === uid(req) ? n.assignee_id || office(uid(req)) : n.user_id, { kind: 'uebergabe', title: `Antwort von ${req.user.name}`, text, url: '/uebergaben' });
   res.json(one(req, n.id));
 });
 r.post('/field-notes/:id/seen', (req, res) => {
@@ -101,6 +108,7 @@ r.post('/field-notes/:id/project', async (req, res) => {
   });
   markSeen(n, req);
   audit({ userId: uid(req), projectId, entity: 'project', entityId: projectId, action: 'aus Übergabe des Außendienstes angelegt' });
+  if (n.user_id !== uid(req)) notify(n.user_id, { kind: 'uebergabe', title: `LV angelegt: ${name}`, text: `${req.user.name} arbeitet an Ihrer Übergabe.`, url: `/projekte/${projectId}` });
   let error = null; let out = {};
   if (lvDoc) {
     const { doc, buf } = readDocument(lvDoc);

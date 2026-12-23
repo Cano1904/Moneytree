@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import os from 'node:os';
-import { FILES_DIR, get, all, insert, run, audit, parseJsonCols, getSettings } from './db.js';
+import { filesDir, get, all, insert, run, audit, parseJsonCols, getSettings } from './db.js';
 import { STATUS_ORDER, FINAL_STATUS, positionState } from '../shared/status.js';
 import { calcPosition, calcTotals } from '../shared/pricing.js';
 
@@ -16,11 +16,11 @@ export const must = (row, what) => { if (!row) throw notFound(what); return row;
 /** Datei unverändert ablegen (Original bleibt immer erhalten) und als Dokument registrieren. */
 export function saveDocument({ buf, filename, mime, projectId = null, category = 'sonstiges', note = null, userId = null }) {
   const sha = crypto.createHash('sha256').update(buf).digest('hex');
-  const dir = path.join(FILES_DIR, new Date().toISOString().slice(0, 7));
+  const dir = path.join(filesDir(), new Date().toISOString().slice(0, 7));
   fs.mkdirSync(dir, { recursive: true });
   const ext = path.extname(filename).toLowerCase().replace(/[^.a-z0-9]/g, '');
-  const rel = path.relative(FILES_DIR, path.join(dir, `${crypto.randomUUID()}${ext}`));
-  fs.writeFileSync(path.join(FILES_DIR, rel), buf, { flag: 'wx' });
+  const rel = path.relative(filesDir(), path.join(dir, `${crypto.randomUUID()}${ext}`));
+  fs.writeFileSync(path.join(filesDir(), rel), buf, { flag: 'wx' });
   const version = (get('SELECT MAX(version) v FROM documents WHERE project_id IS ? AND category = ? AND filename = ?', projectId, category, filename)?.v || 0) + 1;
   const id = insert('documents', { project_id: projectId, category, filename, mime, size: buf.length, sha256: sha, path: rel, version, note, created_by: userId });
   audit({ userId, projectId, entity: 'document', entityId: id, action: 'hochgeladen', details: { filename, category, version } });
@@ -28,7 +28,7 @@ export function saveDocument({ buf, filename, mime, projectId = null, category =
 }
 export function readDocument(id) {
   const d = must(get('SELECT * FROM documents WHERE id = ?', id), 'Dokument');
-  return { doc: d, buf: fs.readFileSync(path.join(FILES_DIR, d.path)) };
+  return { doc: d, buf: fs.readFileSync(path.join(filesDir(), d.path)) };
 }
 
 /** Projektstatus nur vorwärts bewegen (manuelle Änderungen gehen über PATCH). */
@@ -101,7 +101,7 @@ export const sendFile = (res, buf, filename, mime) => {
   res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`);
   res.send(buf);
 };
-export const todayIso = (offsetDays = 0) => { const d = new Date(); d.setDate(d.getDate() + offsetDays); return d.toISOString().slice(0, 10); };
+export const todayIso = (offsetDays = 0) => { const d = new Date(); d.setDate(d.getDate() + offsetDays); return d.toLocaleDateString('sv-SE'); };
 
 /** IPv4-Adressen im lokalen Netz – damit das iPhone den Server im WLAN findet. */
 export const lanAddresses = () => Object.values(os.networkInterfaces()).flat().filter((n) => n && n.family === 'IPv4' && !n.internal).map((n) => n.address);

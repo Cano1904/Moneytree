@@ -7,6 +7,7 @@ import Icon from '../components/Icon.jsx';
 import { TENDER_KIND, hasContact } from '../../../shared/tender.js';
 import { fmtDate } from '../../../shared/format.js';
 import { TEST } from '../testversion.js';
+import { absUrl } from '../links.js';
 
 const inDays = (n) => { const d = new Date(Date.now() + n * 864e5); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
 const place = (site) => (site || '').split(',').at(-1).trim();
@@ -38,7 +39,7 @@ export default function Publish({ q, setData }) {
   const [run] = useAction();
   const ask = useAsk();
   const toast = useToast();
-  const link = `${location.origin}/boerse/${q.public_code}`;
+  const link = absUrl(`/boerse/${q.public_code}`);
   if (q.public_blocked) return <div className="callout warn">Diese Ausschreibung wurde vom Betreiber aus der Auftragsbörse genommen.</div>;
   return (
     <div className="card row between publish">

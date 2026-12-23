@@ -7,6 +7,7 @@ import Icon from '../components/Icon.jsx';
 import Positions from './Positions.jsx';
 import Send from './Send.jsx';
 import Compare from './Compare.jsx';
+import Deliveries from './Deliveries.jsx';
 import { REQUEST_STATUS } from '../../../shared/compare.js';
 import { deadlineText } from './Home.jsx';
 
@@ -58,6 +59,7 @@ export default function Request() {
       {state?.warnings?.length > 0 && !hideWarn && step === 'lv' && <div className="callout warn row" style={{ marginBottom: 14 }}><span className="grow">{state.warnings.join(' ')}</span><button className="btn sm ghost" onClick={() => setHideWarn(true)} aria-label="Hinweis schließen"><Icon name="x" size={16} /></button></div>}
       {step === 'lv' && <Positions {...props} openCalc={Boolean(state?.rechner)} />}
       {step === 'haendler' && <Send {...props} />}
+      {q.deliveries && step === 'vergleich' && <Deliveries q={q} run={run} />}
       {step === 'vergleich' && <Compare {...props} copy={copy} />}
     </>
   );

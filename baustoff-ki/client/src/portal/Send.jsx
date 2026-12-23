@@ -10,9 +10,10 @@ import Publish from './Publish.jsx';
 import { BID_STATUS } from '../../../shared/compare.js';
 import { fmtDate } from '../../../shared/format.js';
 import { TEST } from '../testversion.js';
+import { absUrl } from '../links.js';
 
 const inDays = (n) => { const d = new Date(Date.now() + n * 864e5); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
-export const bidLink = (b) => `${location.origin}/angebot/${b.token}`;
+export const bidLink = (b) => absUrl(`/angebot/${b.token}`);
 export const mailText = (q, b, remind) => [
   `Guten Tag${b.contact ? ` ${b.contact}` : ''},`, '',
   remind ? `ich möchte an meine Preisanfrage „${q.name}“ erinnern.` : `ich bitte um Ihr Angebot für „${q.name}“${q.site ? ` (${q.site})` : ''}, ${q.positions.filter((p) => p.pos_type !== 'T').length} Positionen.`,

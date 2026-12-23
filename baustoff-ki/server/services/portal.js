@@ -2,13 +2,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { FILES_DIR, all, get, insert, update, run, tx, audit, parseJsonCols } from '../db.js';
+import { filesDir, all, get, insert, update, run, tx, audit, parseJsonCols } from '../db.js';
 import { saveDocument, advanceProject, nextProjectNumber } from '../util.js';
 import { checkLv } from './plausibility.js';
 import { createLv, runChecks } from '../routes/lv.js';
 import { calcPosition, countsInTotal } from '../../shared/pricing.js';
 import { round } from '../../shared/format.js';
 import { FINAL_STATUS } from '../../shared/status.js';
+import { carers, notify } from './notify.js';
 
 export const portalPositions = (requestId) => all('SELECT * FROM portal_positions WHERE request_id = ? ORDER BY sort, id', requestId).map(parseJsonCols);
 
@@ -36,17 +37,17 @@ export function addPortalPositions(requestId, positions) {
 
 // Die Datei gehört dem Kunden: Sie liegt nicht in den Dokumenten des Händlers, bis der Kunde das LV dorthin schickt.
 export function storePortalFile(buf, filename) {
-  const dir = path.join(FILES_DIR, 'portal');
+  const dir = path.join(filesDir(), 'portal');
   fs.mkdirSync(dir, { recursive: true });
   const rel = path.join('portal', `${crypto.randomUUID()}${path.extname(filename).toLowerCase().replace(/[^.a-z0-9]/g, '')}`);
-  fs.writeFileSync(path.join(FILES_DIR, rel), buf, { flag: 'wx' });
+  fs.writeFileSync(path.join(filesDir(), rel), buf, { flag: 'wx' });
   return rel;
 }
-export const readPortalFile = (rel) => fs.readFileSync(path.join(FILES_DIR, rel));
+export const readPortalFile = (rel) => fs.readFileSync(path.join(filesDir(), rel));
 /** Datei löschen, sobald keine Anfrage (auch keine Kopie) sie mehr benutzt. */
 export function dropPortalFile(rel) {
   if (!rel || get('SELECT id FROM portal_requests WHERE file_path = ? LIMIT 1', rel)) return;
-  try { fs.unlinkSync(path.join(FILES_DIR, rel)); } catch { /* schon weg */ }
+  try { fs.unlinkSync(path.join(filesDir(), rel)); } catch { /* schon weg */ }
 }
 
 /** Kunde schickt sein LV an den Händler, der Emca betreibt → Kunde, Projekt und LV erscheinen dort fertig angelegt. */
@@ -71,6 +72,7 @@ export function deliverToHouse(request, user, bidId) {
   advanceProject(projectId, 'lv_analysiert');
   audit({ projectId, entity: 'project', entityId: projectId, action: 'Anfrage über das Kundenportal eingegangen' });
   run('UPDATE portal_bids SET project_id = ? WHERE id = ?', projectId, bidId);
+  notify(carers(projectId), { kind: 'anfrage', title: `Neue Kundenanfrage: ${request.name}`, text: customer.name, url: `/projekte/${projectId}` });
   return projectId;
 }
 
@@ -88,6 +90,11 @@ export function portalSnapshot(projectId, positions, minMargin) {
   return JSON.stringify({ items, extra: round(extra) });
 }
 
+/** Kunde erfährt, dass Preise da sind. */
+export function bidArrived(bid) {
+  const q = get('SELECT id, name, user_id FROM portal_requests WHERE id = ?', bid.request_id);
+  if (q) notify(q.user_id, { kind: 'angebot', title: `Neues Angebot: ${q.name}`, text: `${bid.name} hat Preise abgegeben.`, url: `/lv/${q.id}` });
+}
 /** Angebot wurde als gesendet bestätigt → im Vergleich des Kunden sichtbar machen. */
 export function publishOffer(offer) {
   if (!offer.portal_prices) return false;
@@ -104,6 +111,7 @@ export function publishOffer(offer) {
     }
     update('portal_bids', bid.id, { status: 'abgegeben', submitted_at: new Date().toISOString(), extra_net: snap.extra || null, valid_until: parts?.validUntil || null, offer_document_id: offer.document_id });
   });
+  bidArrived(bid);
   return true;
 }
 
@@ -117,12 +125,14 @@ export function bidStatus(bid) {
 }
 
 /** Entscheidung des Kunden ins Projekt des Händlers übernehmen. Der Name anderer Händler wird nicht genannt. */
-export function closeHouseProject(bid, won, text) {
+export function closeHouseProject(bid, won, text, reason = 'entfallen') {
   const p = bid?.project_id && get('SELECT * FROM projects WHERE id = ?', bid.project_id);
   if (!p) return;
   insert('notes', { project_id: p.id, kind: 'notiz', text });
   if (FINAL_STATUS.includes(p.status)) return;
   const status = won ? 'auftrag' : 'verloren';
+  notify(carers(p.id), { kind: won ? 'zusage' : 'absage', title: won ? `Zusage: ${p.name}` : `Leider nicht bekommen: ${p.name}`, text, url: `/projekte/${p.id}${won ? '?tab=auftrag' : ''}` });
+  if (!won) run('UPDATE projects SET lost_reason = ? WHERE id = ?', reason, p.id);
   run('UPDATE projects SET status = ?, status_changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?', status, p.id);
   run("UPDATE followups SET status = 'erledigt', result = ?, done_at = ? WHERE project_id = ? AND status = 'offen'", status, new Date().toISOString(), p.id);
   audit({ projectId: p.id, entity: 'project', entityId: p.id, action: 'status', details: { from: p.status, to: status, auto: true } });
@@ -133,5 +143,9 @@ export const messagesOf = (bidId) => all('SELECT id, sender, text, created_at FR
 export function addMessage(bidId, sender, text) {
   const id = insert('portal_messages', { bid_id: bidId, sender, text });
   run(`UPDATE portal_bids SET ${sender === 'kunde' ? 'customer_seen_msg' : 'dealer_seen_msg'} = ? WHERE id = ?`, id, bidId);
+  const b = get('SELECT b.*, r.user_id owner, r.name request_name FROM portal_bids b JOIN portal_requests r ON r.id = b.request_id WHERE b.id = ?', bidId);
+  if (sender === 'haendler') notify(b.owner, { kind: 'nachricht', title: `Nachricht von ${b.name}`, text: `${b.request_name}: ${text}`, url: `/lv/${b.request_id}` });
+  else if (b.project_id) notify(carers(b.project_id), { kind: 'nachricht', title: `Nachricht vom Kunden: ${b.request_name}`, text, url: `/projekte/${b.project_id}` });
+  else if (b.bidder_user_id) notify(b.bidder_user_id, { kind: 'nachricht', title: 'Nachricht zu Ihrem Angebot', text, url: '/' });
   return id;
 }

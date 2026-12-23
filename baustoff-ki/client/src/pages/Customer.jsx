@@ -5,6 +5,7 @@ import { Empty, Modal, Tabs, copyText, useAction, useLoad, useToast } from '../c
 import Icon from '../components/Icon.jsx';
 import { api } from '../api.js';
 import { TEST } from '../testversion.js';
+import { absUrl } from '../links.js';
 import { LvRow } from './Projects.jsx';
 import { useApp } from '../App.jsx';
 import { CustomerForm, custInitials } from './Customers.jsx';
@@ -40,7 +41,7 @@ export default function Customer() {
           <div className="row">
             <button className="btn" onClick={() => setEdit(true)}><Icon name="edit" /> Bearbeiten</button>
             {c.phone && <a className="btn" href={`tel:${c.phone}`}><Icon name="phone" /> Anrufen</a>}
-            {!c.portal_user_id && !TEST && <button className="btn" onClick={async () => { const r = await run(() => api.post(`/customers/${id}/invite`)); if (r) setInvite(`${location.origin}/einladung/${r.code}`); }}><Icon name="send" /> Einladen</button>}
+            {!c.portal_user_id && !TEST && <button className="btn" onClick={async () => { const r = await run(() => api.post(`/customers/${id}/invite`)); if (r) setInvite(absUrl(`/einladung/${r.code}`)); }}><Icon name="send" /> Einladen</button>}
             <button className="btn primary" onClick={() => openNewLv({ customer: c })}><Icon name="plus" /> Neues LV</button>
           </div>
         </div>

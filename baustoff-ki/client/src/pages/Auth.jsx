@@ -17,6 +17,8 @@ export default function Auth({ status, onDone }) {
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   const company = status.company || 'Ihrem Händler';
   useEffect(() => { if (invite) api.get(`/auth/invite/${invite}`).then((c) => { setInvited(c); setF((x) => ({ ...x, company: c.name, name: c.contact || '', email: c.email || '', phone: c.phone || '' })); }).catch((e) => setErr(e.message)); }, [invite]);
+  const [sent, setSent] = useState(null);
+  const forgot = async () => { setErr(''); if (!/^\S+@\S+\.\S+$/.test(f.email)) { setErr('Bitte zuerst oben Ihre E-Mail eintragen'); return; } setBusy(true); try { await api.post('/auth/forgot', { email: f.email }); setSent(f.email); } catch (e) { setErr(e.message); } finally { setBusy(false); } };
   const submit = async (e) => {
     e.preventDefault();
     setErr('');
@@ -82,7 +84,7 @@ export default function Auth({ status, onDone }) {
             {err && <div className="auth-error"><Icon name="alert" size={16} /> {err}</div>}
             <button className="btn primary big-cta" disabled={busy}>{busy ? 'Einen Moment …' : register ? 'Konto erstellen' : 'Anmelden'} <Icon name="arrow" /></button>
             {register && status.portal && !status.firstUser && !invited && <button type="button" className="btn ghost" style={{ justifyContent: 'center' }} onClick={() => setSide(null)}>Andere Kontoart wählen</button>}
-            {!register && <p className="muted small" style={{ textAlign: 'center' }}>Passwort vergessen? {company} kann ein neues für Sie setzen.</p>}
+            {!register && (sent ? <div className="callout good">{status.reset === 'mail' ? <>Falls es zu <b>{sent}</b> ein Konto gibt, ist jetzt eine Mail mit einem Link unterwegs. Er gilt zwei Stunden.</> : <>{company} wurde benachrichtigt und schickt Ihnen einen Link für ein neues Passwort.</>}</div> : <button type="button" className="btn ghost" style={{ justifyContent: 'center' }} disabled={busy} onClick={forgot}>Passwort vergessen?</button>)}
           </>}
           {status.portal && !status.firstUser && !invite && <Link to="/boerse" className="authboerse"><Icon name="layers" /> <span>Auftragsbörse ohne Anmeldung ansehen</span> <Icon name="arrow" size={16} /></Link>}
         </form>

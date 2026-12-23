@@ -8,6 +8,7 @@ import NewRequest from './NewRequest.jsx';
 import Request from './Request.jsx';
 import Dealers from './Dealers.jsx';
 import Account from './Account.jsx';
+import Notifications, { Bell } from '../components/Bell.jsx';
 
 const LINKS = [['/', 'folder', 'Meine LVs'], ['/boerse', 'layers', 'Auftragsbörse'], ['/haendler', 'truck', 'Händler'], ['/konto', 'user', 'Konto']];
 const RequestRoute = () => { const { id } = useParams(); return <Request key={id} id={id} />; };
@@ -24,6 +25,7 @@ export default function PortalApp({ user, company, onLogout, onUser }) {
         <nav className="hide-mobile" aria-label="Hauptmenü">{LINKS.map(([to, , l]) => <Link key={to} to={to} className={active(to) ? 'active' : ''}>{l}</Link>)}</nav>
         <span className="grow" />
         <Link to="/neu" className="btn primary hide-mobile"><Icon name="plus" /> Neues LV</Link>
+        <Bell />
         <span className="muted small show-mobile">{user.company || user.name}</span>
       </header>
       <main className="pmain">
@@ -35,6 +37,7 @@ export default function PortalApp({ user, company, onLogout, onUser }) {
           <Route path="/boerse/:code" element={<Tender role="kunde" user={user} />} />
           <Route path="/haendler" element={<Dealers />} />
           <Route path="/konto" element={<Account user={user} company={company} onLogout={onLogout} onUser={onUser} />} />
+          <Route path="/meldungen" element={<Notifications />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>

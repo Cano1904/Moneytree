@@ -61,6 +61,7 @@ export default function Customers() {
 export function CustomerForm({ customer, onClose }) {
   const [c, setC] = useState(customer || { name: '', contact: '', email: '', phone: '', address: '', notes: '' });
   const [run, busy] = useAction();
+  const team = useLoad('/users');
   const set = (k) => (e) => setC({ ...c, [k]: e.target.value });
   const save = async () => { const r = await run(() => (c.id ? api.patch(`/customers/${c.id}`, c) : api.post('/customers', c)), 'Kunde gespeichert'); if (r) onClose(r); };
   return (
@@ -70,6 +71,7 @@ export function CustomerForm({ customer, onClose }) {
         <Field label="Ansprechpartner"><input value={c.contact || ''} onChange={set('contact')} placeholder="Herr/Frau …" /></Field>
         <Field label="E-Mail"><input type="email" value={c.email || ''} onChange={set('email')} /></Field>
         <Field label="Telefon"><input value={c.phone || ''} onChange={set('phone')} /></Field>
+        {c.id && team.data?.length > 1 && <Field label="Betreuer"><select value={c.owner_id || ''} onChange={(e) => setC({ ...c, owner_id: Number(e.target.value) || null })}><option value="">niemand</option>{team.data.filter((u) => u.active || u.id === c.owner_id).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></Field>}
       </div>
       <Field label="Adresse" style={{ marginTop: 12 }}><textarea rows={2} value={c.address || ''} onChange={set('address')} /></Field>
       <Field label="Notizen" style={{ marginTop: 12 }}><textarea rows={2} value={c.notes || ''} onChange={set('notes')} placeholder="Konditionen, Besonderheiten …" /></Field>

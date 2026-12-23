@@ -12,6 +12,8 @@ import { rankVariants } from '../../shared/pricing.js';
 import { textSimilarity, slug, sameSizes } from '../../shared/format.js';
 import { classify } from '../../shared/groups.js';
 
+import { matchPriceLists } from '../services/priceMatch.js';
+
 const r = Router();
 const POS_FIELDS = ['oz', 'title_path', 'short_text', 'long_text', 'qty', 'unit', 'pos_type', 'group_name', 'product_id', 'supplier_id', 'ek', 'discount_pct', 'freight', 'markup_pct', 'markup_source', 'vk_override', 'notes', 'sort', 'offer_note'];
 
@@ -193,7 +195,7 @@ r.post('/lvs/:id/quick', (req, res) => {
     const p = get('SELECT * FROM lv_positions WHERE id = ? AND lv_id = ?', i.id, lv.id);
     if (!p) return null;
     const set = {};
-    if ('ek' in i && i.ek !== p.ek) Object.assign(set, { ek: i.ek, price_source: i.ek === null ? null : i.from_history ? 'historie' : 'manuell', price_date: i.from_history || today });
+    if ('ek' in i && i.ek !== p.ek) Object.assign(set, { ek: i.ek, price_source: i.ek === null ? null : i.from_list ? 'preisliste' : i.from_history ? 'historie' : 'manuell', price_date: i.from_history || today });
     if (i.from_history && i.supplier_id && !p.supplier_id) set.supplier_id = i.supplier_id;
     if ('markup_pct' in i && i.markup_pct !== p.markup_pct) Object.assign(set, { markup_pct: i.markup_pct, markup_source: 'manuell' });
     if ('offer_note' in i && (i.offer_note || null) !== (p.offer_note || null)) set.offer_note = i.offer_note || null;
@@ -211,12 +213,16 @@ r.post('/lvs/:id/quick', (req, res) => {
 /** Bekannte Preise: letzter EK derselben Leistung (gleiches Produkt oder fast gleicher Text, gleiche Einheit). Nur Vorschlag. */
 r.get('/lvs/:id/price-hints', (req, res) => {
   const open = all("SELECT * FROM lv_positions WHERE lv_id = ? AND pos_type != 'T' AND ek IS NULL ORDER BY sort, id", req.params.id);
+  const fromList = (p) => { const [m] = matchPriceLists(p); return m && { position_id: p.id, oz: p.oz, short_text: p.short_text, unit: p.unit, price: m.price, date: m.date, text: m.text, supplier_id: m.supplier_id, supplier_name: m.supplier_name, list: m.list_name, article_no: m.article_no }; };
   if (!open.length) return res.json([]);
   const prices = all(`SELECT pr.product_id, pr.supplier_id, pr.text, pr.price, pr.unit, pr.date, s.name supplier_name, pj.name project_name FROM prices pr
     LEFT JOIN suppliers s ON s.id = pr.supplier_id LEFT JOIN projects pj ON pj.id = pr.project_id WHERE pr.price IS NOT NULL AND pr.unit IS NOT NULL ORDER BY pr.date DESC, pr.id DESC LIMIT 4000`);
   res.json(open.map((p) => {
     const hit = prices.find((h) => h.unit === p.unit && ((p.product_id && h.product_id === p.product_id) || slug(h.text || '') === slug(p.short_text)))
       || prices.find((h) => h.unit === p.unit && sameSizes(h.text || '', p.short_text) && textSimilarity(h.text || '', p.short_text) >= 0.75);
+    // Eigene Preise gehen vor, solange die Preisliste nicht neuer ist
+    const list = fromList(p);
+    if (list && (!hit || list.date > hit.date)) return list;
     return hit && { position_id: p.id, oz: p.oz, short_text: p.short_text, unit: p.unit, price: hit.price, date: hit.date, text: hit.text, supplier_id: hit.supplier_id, supplier_name: hit.supplier_name, project_name: hit.project_name };
   }).filter(Boolean));
 });
@@ -272,9 +278,10 @@ r.get('/positions/:id/detail', (req, res) => {
   const key = slug(p.short_text).split(' ').filter((t) => t.length > 3).slice(0, 3);
   const candidates = all(`SELECT pr.*, s.name supplier_name, pj.name project_name FROM prices pr LEFT JOIN suppliers s ON s.id = pr.supplier_id LEFT JOIN projects pj ON pj.id = pr.project_id
     WHERE (pr.position_id IS NULL OR pr.position_id != ?) AND (pr.product_id = ? ${key.map(() => 'OR pr.text LIKE ?').join(' ')}) ORDER BY pr.date DESC, pr.id DESC LIMIT 60`, p.id, p.product_id ?? -1, ...key.map((k) => `%${k}%`));
+  const lists = matchPriceLists(p, 5);
   const history = candidates.map((h) => ({ ...h, sim: h.product_id && h.product_id === p.product_id ? 1 : textSimilarity(h.text, p.short_text) })).filter((h) => h.sim >= 0.45).slice(0, 15);
   const requests = all('SELECT r.id, r.status, r.channel, r.sent_at, s.name supplier_name FROM supplier_request_items i JOIN supplier_requests r ON r.id = i.request_id JOIN suppliers s ON s.id = r.supplier_id WHERE i.position_id = ?', p.id);
-  res.json({ position: p, variants: rankVariants(variants, { preferredSupplierIds: preferred }), history, requests, suggestions: suggestSuppliers(p, suppliers) });
+  res.json({ position: p, variants: rankVariants(variants, { preferredSupplierIds: preferred }), lists, history, requests, suggestions: suggestSuppliers(p, suppliers) });
 });
 
 r.post('/positions/:id/select-variant', (req, res) => {

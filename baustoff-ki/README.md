@@ -12,7 +12,8 @@ Emca ist auf **GaLaBau und Tiefbau** ausgelegt. Hochbau (Rechner, Warengruppen, 
 2. **Preise**: EK eintippen, *Enter*, nächste Position. Zu jeder Position zeigt Emca den zuletzt bezahlten Preis derselben Leistung; ein Klick übernimmt ihn, oder alle bekannten Preise gesammelt.
 3. **Lieferanten**: *Anfragen vorbereiten* ordnet die fehlenden Positionen den passenden Lieferanten zu und schreibt je Lieferant eine Anfrage. Gesendet wird immer von Hand.
 4. **Angebot**: *Angebot erstellen* erzeugt das PDF (Deckblatt + LV) und öffnet direkt den Mail-Entwurf.
-5. **Nachfassen**: Auftrag, später erinnern oder verloren – ein Klick.
+5. **Nachfassen**: Auftrag, später erinnern oder verloren – ein Klick, bei „verloren“ mit Grund.
+6. **Auftrag**: *Bestellungen vorbereiten* sortiert das Material nach Lieferanten. Lieferung auf der Baustelle am Handy annehmen, unterschreiben lassen, fertig.
 
 Die **Übersicht** zeigt für jedes laufende LV genau einen nächsten Schritt, das Dringendste zuerst.
 
@@ -52,7 +53,36 @@ Für den Zugriff von unterwegs gehört ein HTTPS-Proxy davor. Zustandsprüfung: 
 
 ## Anmeldung & Team
 
-Beim ersten Aufruf richtet die erste Person das **Firmenkonto** ein und wird Administrator. Weitere Mitarbeiter registrieren sich selbst (Rolle **Innendienst** oder **Außendienst**) mit dem **Firmen-Zugangscode**, den der Administrator unter *Einstellungen → Team* sieht und jederzeit erneuern kann. Dort lassen sich auch Mitarbeiter direkt anlegen, Rollen ändern, Passwörter neu setzen und Konten sperren. Passwörter werden mit scrypt gespeichert, die Anmeldung läuft über ein HttpOnly-Sitzungs-Cookie (30 Tage); nach 5 Fehlversuchen wird die E-Mail 5 Minuten gesperrt.
+Beim ersten Aufruf richtet die erste Person das **Firmenkonto** ein und wird Administrator. Weitere Mitarbeiter registrieren sich selbst (Rolle **Innendienst** oder **Außendienst**) mit dem **Firmen-Zugangscode**, den der Administrator unter *Einstellungen → Team* sieht und jederzeit erneuern kann. Dort lassen sich auch Mitarbeiter direkt anlegen, Rollen ändern, Konten sperren und **Links für ein neues Passwort** erzeugen. Passwörter werden mit scrypt gespeichert, die Anmeldung läuft über ein HttpOnly-Sitzungs-Cookie (30 Tage); nach 5 Fehlversuchen wird die E-Mail 5 Minuten gesperrt.
+
+**Rechte je Mitarbeiter** (*Einstellungen → Team*): „sieht Einkaufspreise und Marge“ und „sieht alle Kunden und LVs, nicht nur die eigenen“. Geprüft wird auf dem Server, nicht nur in der Oberfläche; ohne Preisrecht ist alles gesperrt, was nicht ausdrücklich erlaubt ist. „Eigene“ sind Kunden, die man betreut, und LVs, für die man zuständig ist. Administratoren sehen immer alles.
+
+**Passwort vergessen**: Mit eingerichtetem Mailserver (*Einstellungen → Mailversand*) kommt der Link per Mail, ohne ihn bekommen die Administratoren eine Meldung und geben den Link weiter. Links gelten einmal und nur kurz. Kommt gar kein Administrator mehr hinein: `npm run passwort -- name@firma.de` auf dem Server.
+
+## Mehrere Betriebe
+
+Unter *Einstellungen → Weitere Betriebe* legt der Administrator des Hauptbetriebs weitere Betriebe an. Jeder bekommt eine **eigene Datenbank und einen eigenen Ordner** (`DATA_DIR/betriebe/<name>/`), eine eigene Startadresse (`/b/<name>`) und einen Einrichtungslink für seinen Administrator. Kein Betrieb sieht Daten eines anderen. Abrechnung zwischen Betreiber und Betrieben ist nicht enthalten.
+
+## Aufträge und Lieferungen
+
+* **Bestellen**: je Lieferant eine Bestellung mit Mengen und Einkaufspreisen aus dem LV; Positionen ohne Lieferant laufen als „Eigenes Lager“. Bedarfs- und Alternativpositionen sowie Positionen ohne Menge werden nicht bestellt, sondern aufgelistet. Verschickt wird nur von Hand.
+* **Lieferung annehmen**: am Handy je Position „Ist da“ oder kommt noch / fehlt / beschädigt / falsche Ware, dazu Fotos, Name und Unterschrift. Daraus entsteht ein Lieferschein als PDF, der unveränderlich in der Akte liegt.
+* **Mängel** bleiben sichtbar, bis Ersatz angekündigt oder eine Gutschrift eingetragen ist; die Reklamation an den Lieferanten ist vorbereitet.
+* Der **Kunde** sieht im Kundenbereich Termine, Stand und Lieferscheine, aber weder Lieferanten noch Einkaufspreise.
+
+Die Unterschrift ist ein Bild auf dem Lieferschein, keine qualifizierte elektronische Signatur.
+
+## Meldungen
+
+Die Glocke sammelt Zusagen, neue Anfragen, Rückfragen, Mängel, überfällige Lieferungen und fällige Wiedervorlagen. **Mitteilungen aufs Display** schaltet jeder je Gerät ein. Sie brauchen HTTPS; auf dem iPhone (ab iOS 16.4) muss Emca auf dem Home-Bildschirm liegen. Die Schlüssel dafür erzeugt Emca selbst.
+
+## Preislisten der Lieferanten
+
+*Lieferanten → Preisliste einlesen* liest Excel, CSV und **DATANORM 4** (Artikel- und Preissätze, Rabattgruppen aus `DATANORM.RAB`, auch als ZIP). Vor dem Übernehmen zeigt Emca, wie die ersten Zeilen gelesen wurden; die Spalten lassen sich umstellen. Passende Preise erscheinen danach im LV als Vorschlag neben dem Eingabefeld. DATANORM 5 wird noch nicht gelesen. Der Aufbau folgt der Formatbeschreibung; mit echten Lieferantendateien ist er noch nicht erprobt.
+
+## Auswertung
+
+Trefferquote, Umsatz je Monat, Verlustgründe und Kunden nach Umsatz und kalkuliertem Rohertrag. Gezählt wird je LV das zuletzt gesendete Angebot. Es ist keine Buchhaltung.
 
 ## Kunden & Schnellerfassung
 
@@ -63,7 +93,7 @@ Beim ersten Aufruf richtet die erste Person das **Firmenkonto** ein und wird Adm
 
 ## Außendienst und Innendienst: Übergaben
 
-Der Außendienst tippt auf **Ans Büro** und schickt Foto, Sprachnachricht, Datei oder kurzen Text; Kunde, Aufgabe und Termin sind freiwillig. Der Innendienst sieht das unter *Übergaben*, übernimmt, fragt zurück oder macht mit **LV daraus machen** ein LV mit eingelesenen Positionen. Fotos und Notiz liegen danach beim LV, der Außendienst sieht den Stand weiter mit. Neues erscheint beim Öffnen der App und alle zwei Minuten; Push-Mitteilungen gibt es nicht. Sprachaufnahmen brauchen HTTPS und die Mikrofon-Freigabe.
+Der Außendienst tippt auf **Ans Büro** und schickt Foto, Sprachnachricht, Datei oder kurzen Text; Kunde, Aufgabe und Termin sind freiwillig. Der Innendienst sieht das unter *Übergaben*, übernimmt, fragt zurück oder macht mit **LV daraus machen** ein LV mit eingelesenen Positionen. Fotos und Notiz liegen danach beim LV, der Außendienst sieht den Stand weiter mit. Beide Seiten bekommen dazu eine Meldung (siehe *Meldungen*). Sprachaufnahmen brauchen HTTPS und die Mikrofon-Freigabe.
 
 ## Kundenbereich
 
@@ -131,13 +161,14 @@ baustoff-ki/
   server/        Express-API, SQLite (node:sqlite), Dokumentablage
     services/    Extraktion (pdf.js, ExcelJS, mammoth), LV-Parser, GAEB, KI (Claude), Plausibilität,
                  Angebotsimport, PDF (pdfkit/pdf-lib), Excel/GAEB-Export, Mail/EML
-    routes/      projects, lv, suppliers, offers, misc
+    routes/      projects, lv, suppliers, offers, orders, priceLists, stats, account (Meldungen), portal, tenders, field, misc
+    rights.js    Rechte je Mitarbeiter      betriebe.js  getrennte Betriebe
   client/        React-Oberfläche (Vite)
   tests/         Unit- und End-to-End-Tests (node:test)
   samples/       Beispieldateien (Erzeugung: npm run samples)
 ```
 
-Datenmodell: users, customers, projects, lvs, lv_positions, calculations, plans, products, suppliers, supplier_contacts, supplier_requests (+ items), supplier_quotes (+ items), prices, offers, documents, followups, notes, audit_logs, knowledge, settings.
+Datenmodell: users, customers, projects, lvs, lv_positions, calculations, plans, products, suppliers, supplier_contacts, supplier_requests (+ items), supplier_quotes (+ items), prices, price_lists (+ items), offers, orders (+ items), deliveries (+ items), notifications, documents, followups, notes, audit_logs, knowledge, settings.
 
 Sicherung: **Einstellungen → Datenbank-Backup**; Dokumente liegen unter `DATA_DIR/files`.
 
@@ -146,7 +177,7 @@ Sicherung: **Einstellungen → Datenbank-Backup**; Dokumente liegen unter `DATA_
 * Gescannte LVs/Angebote und Pläne benötigen für die automatische Erkennung einen KI-Key; ohne Key: manuelle Erfassung bzw. Messwerkzeug.
 * Preise ins Original eintragen funktioniert bei text-basierten PDFs (an Platzhaltern wie `.......` bzw. am rechten Rand); abweichende Mengen werden auf der Zusammenstellungsseite ausgewiesen. Bei Scans wird das neu gesetzte Angebots-LV verwendet.
 * GAEB 90 wird nur eingeschränkt gelesen (Warnhinweis je Position); GAEB DA XML wird vollständig unterstützt.
-* Rollen steuern bisher nur Verwaltungsrechte (Einstellungen, Team, Backup); alle angemeldeten Mitarbeiter sehen alle Kunden und LVs.
+* Rechnungen und Buchhaltung sind nicht enthalten.
 
 ## Testversion ohne Server
 

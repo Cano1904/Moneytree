@@ -3,7 +3,7 @@ import { memo, useCallback, useMemo, useRef, useState } from 'react';
 import { api, download, docUrl } from '../api.js';
 import { Badge, Dot, Dropzone, Empty, Field, Menu, Modal, NumInput, useAction, useAsk, useIsMobile, useLoad, useToast } from './ui.jsx';
 import PositionDrawer from './PositionDrawer.jsx';
-import QuickEntry from './QuickEntry.jsx';
+import QuickEntry, { hintItem } from './QuickEntry.jsx';
 import Icon from './Icon.jsx';
 import RequestDialog from './RequestDialog.jsx';
 import { LV_ACCEPT } from './NewLv.jsx';
@@ -253,16 +253,16 @@ function HintsDialog({ lvId, hints, onClose, onDone }) {
   const [run, busy] = useAction();
   const flip = (id) => { const n = new Set(on); if (n.has(id)) n.delete(id); else n.add(id); setOn(n); };
   const save = async () => {
-    const items = hints.filter((h) => on.has(h.position_id)).map((h) => ({ id: h.position_id, ek: h.price, from_history: h.date, supplier_id: h.supplier_id }));
+    const items = hints.filter((h) => on.has(h.position_id)).map(hintItem);
     if (await run(() => api.post(`/lvs/${lvId}/quick`, { items }), `${items.length} Preise übernommen`)) onDone();
   };
   return (
     <Modal title="Bekannte Preise übernehmen" onClose={onClose} footer={<><button className="btn" onClick={onClose}>Abbrechen</button><button className="btn primary" disabled={busy || !on.size} onClick={save}>{on.size} {on.size === 1 ? 'Preis' : 'Preise'} übernehmen</button></>}>
-      <p className="muted" style={{ marginTop: 0 }}>Das haben Sie zuletzt für dieselbe Leistung bezahlt. Bitte prüfen, ob die Preise noch gelten.</p>
+      <p className="muted" style={{ marginTop: 0 }}>Aus Ihren letzten Einkäufen und den Preislisten Ihrer Lieferanten. Bitte prüfen, ob Artikel und Preis passen.</p>
       <div className="hintlist">{hints.map((h) => (
         <label key={h.position_id}>
           <input type="checkbox" checked={on.has(h.position_id)} onChange={() => flip(h.position_id)} />
-          <span className="grow"><b>{h.short_text}</b><small>{fmtDate(h.date)}{h.supplier_name ? ` · ${h.supplier_name}` : ''}{h.project_name ? ` · ${h.project_name}` : ''}</small>{old(h) && <Badge color="yellow">älter als 1 Jahr</Badge>}</span>
+          <span className="grow"><b>{h.short_text}</b><small>{h.list ? 'Preisliste vom ' : 'zuletzt '}{fmtDate(h.date)}{h.supplier_name ? ` · ${h.supplier_name}` : ''}{h.project_name ? ` · ${h.project_name}` : ''}{h.list ? ` · ${h.article_no ? `${h.article_no} ` : ''}${h.text}` : ''}</small>{old(h) && <Badge color="yellow">älter als 1 Jahr</Badge>}</span>
           <b className="nowrap">{fmtNum(h.price)} € / {h.unit}</b>
         </label>
       ))}</div>

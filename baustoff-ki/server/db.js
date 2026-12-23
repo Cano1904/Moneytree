@@ -1,15 +1,44 @@
 // SQLite-Datenbank (node:sqlite, keine nativen Abhängigkeiten) inkl. Schema und Helfern
 import { DatabaseSync } from 'node:sqlite';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'));
-export const FILES_DIR = path.join(DATA_DIR, 'files');
-fs.mkdirSync(FILES_DIR, { recursive: true });
+process.env.TZ ||= 'Europe/Berlin'; // „heute“ und „morgen“ nach deutscher Zeit, auch auf Servern in UTC
 
-export const db = new DatabaseSync(process.env.DB_FILE || path.join(DATA_DIR, 'baustoff-ki.sqlite'));
-db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+// ---------- Verbindungen: je Betrieb eine eigene Datenbank und Dateiablage ----------
+const ROOT = path.resolve(process.env.DATA_DIR || path.join(import.meta.dirname, '..', 'data'));
+function connect(slug, dir, file) {
+  fs.mkdirSync(path.join(dir, 'files'), { recursive: true });
+  const c = { slug, dir, files: path.join(dir, 'files'), db: new DatabaseSync(file) };
+  c.db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  return c;
+}
+const scope = new AsyncLocalStorage();
+const main = connect('', ROOT, process.env.DB_FILE || path.join(ROOT, 'baustoff-ki.sqlite'));
+const conn = () => scope.getStore() || main;
+/** Betrieb, in dem gerade gearbeitet wird: '' = Hauptbetrieb. */
+export const slugNow = () => conn().slug;
+export const dataDir = () => conn().dir;
+export const filesDir = () => conn().files;
+export const inMain = (fn) => scope.run(main, fn);
+const others = new Map();
+/** Führt fn mit der Datenbank eines weiteren Betriebs aus (öffnet und aktualisiert sie beim ersten Mal). */
+export function inBetrieb(slug, fn) {
+  if (!slug) return inMain(fn);
+  if (!/^[a-z0-9][a-z0-9-]{1,40}$/.test(slug)) throw new Error('Unbekannter Betrieb');
+  if (!others.has(slug)) {
+    const dir = path.join(ROOT, 'betriebe', slug);
+    const c = connect(slug, dir, path.join(dir, 'baustoff-ki.sqlite'));
+    scope.run(c, migrate);
+    others.set(slug, c);
+  }
+  return scope.run(others.get(slug), fn);
+}
+/** Middleware, die ihren Aufruf aus einem Datenstrom heraus fortsetzt (Datei-Upload), im richtigen Betrieb weiterlaufen lassen. */
+export const keepScope = (mw) => (req, res, next) => mw(req, res, AsyncLocalStorage.bind(next));
+export const db = { exec: (sql) => conn().db.exec(sql), prepare: (sql) => conn().db.prepare(sql) };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT, role TEXT DEFAULT 'mitarbeiter', active INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -81,7 +110,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY, ts TEXT DEFAULT C
 CREATE INDEX IF NOT EXISTS ix_audit_project ON audit_logs(project_id, ts);
 CREATE TABLE IF NOT EXISTS knowledge (id INTEGER PRIMARY KEY, kind TEXT DEFAULT 'notiz', title TEXT NOT NULL, body TEXT, tags TEXT, product_id INTEGER REFERENCES products(id) ON DELETE SET NULL, supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL, created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
 `;
-db.exec(SCHEMA);
 
 // ---------- Helfer ----------
 export const all = (sql, ...p) => db.prepare(sql).all(...p).map(plain);
@@ -110,7 +138,7 @@ export function insert(table, obj) {
 export function update(table, id, obj, allowed) {
   const keys = Object.keys(obj).filter((k) => obj[k] !== undefined && (!allowed || allowed.includes(k)));
   if (!keys.length) return 0;
-  const touch = ['projects', 'lvs', 'lv_positions', 'supplier_requests', 'plans', 'knowledge', 'portal_requests', 'field_notes'].includes(table) ? ', updated_at = CURRENT_TIMESTAMP' : '';
+  const touch = ['projects', 'lvs', 'lv_positions', 'supplier_requests', 'plans', 'knowledge', 'portal_requests', 'field_notes', 'orders'].includes(table) ? ', updated_at = CURRENT_TIMESTAMP' : '';
   return run(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')}${touch} WHERE id = ?`, ...keys.map((k) => enc(k, obj[k])), id).changes;
 }
 
@@ -140,8 +168,15 @@ export function audit({ userId = null, projectId = null, entity, entityId = null
 
 // ---------- Migrationen (bestehende Datenbanken erweitern) ----------
 function addColumn(table, col, def) {
-  if (!all(`PRAGMA table_info(${table})`).some((c) => c.name === col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  if (all(`PRAGMA table_info(${table})`).some((c) => c.name === col)) return false;
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${def}`);
+  return true;
 }
+/** Firmen-Zugangscode: kryptografisch zufällig, ohne verwechselbare Zeichen (0/O, 1/I/L). */
+export const newRegistrationCode = () => Array.from({ length: 8 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[crypto.randomInt(31)]).join('');
+
+function migrate() {
+db.exec(SCHEMA);
 addColumn('users', 'password_hash', 'TEXT');
 addColumn('users', 'last_login', 'TEXT');
 addColumn('users', 'phone', 'TEXT');
@@ -195,7 +230,46 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_users_email ON users(lower(email)) WHERE em
 // Alte Platzhalter-Benutzer ohne Passwort können sich nicht anmelden und werden deaktiviert
 run("UPDATE users SET active = 0 WHERE password_hash IS NULL AND name = 'Admin' AND email IS NULL");
 // Firmen-Zugangscode für die Registrierung weiterer Mitarbeiter
-/** Firmen-Zugangscode: kryptografisch zufällig, ohne verwechselbare Zeichen (0/O, 1/I/L). */
-export const newRegistrationCode = () => Array.from({ length: 8 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[crypto.randomInt(31)]).join('');
 if (!get("SELECT value FROM settings WHERE key = 'registration_code'")) setSettings({ registration_code: newRegistrationCode() });
 run('DELETE FROM sessions WHERE expires_at < ?', new Date().toISOString());
+// Betreuer, Rechte je Mitarbeiter, Verlustgrund
+addColumn('customers', 'owner_id', 'INTEGER');
+addColumn('users', 'own_only', 'INTEGER DEFAULT 0');
+addColumn('users', 'see_ek', 'INTEGER DEFAULT 1');
+addColumn('projects', 'lost_reason', 'TEXT');
+addColumn('projects', 'lost_note', 'TEXT');
+// Aufträge aus der Zeit vor der Auftragsabwicklung gelten als erledigt
+if (addColumn('projects', 'order_done', 'TEXT')) run("UPDATE projects SET order_done = CURRENT_TIMESTAMP WHERE status = 'auftrag'");
+db.exec(`
+CREATE TABLE IF NOT EXISTS orders (
+  id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE, supplier_id INTEGER REFERENCES suppliers(id) ON DELETE SET NULL,
+  number TEXT, status TEXT NOT NULL DEFAULT 'vorbereitet', delivery_date TEXT, note TEXT, mail_to TEXT, mail_subject TEXT, mail_body TEXT,
+  ordered_at TEXT, delivered_at TEXT, created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE INDEX IF NOT EXISTS ix_orders_project ON orders(project_id);
+CREATE TABLE IF NOT EXISTS order_items (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, position_id INTEGER REFERENCES lv_positions(id) ON DELETE SET NULL,
+  sort INTEGER DEFAULT 0, oz TEXT, text TEXT NOT NULL, qty REAL NOT NULL, unit TEXT, price REAL, credited REAL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS ix_oitems_order ON order_items(order_id);
+CREATE INDEX IF NOT EXISTS ix_oitems_pos ON order_items(position_id);
+CREATE TABLE IF NOT EXISTS deliveries (
+  id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE, number TEXT, receiver TEXT, note TEXT, document_id INTEGER REFERENCES documents(id) ON DELETE SET NULL,
+  created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS delivery_items (
+  id INTEGER PRIMARY KEY, delivery_id INTEGER NOT NULL REFERENCES deliveries(id) ON DELETE CASCADE, order_item_id INTEGER NOT NULL REFERENCES order_items(id) ON DELETE CASCADE,
+  qty REAL NOT NULL, issue TEXT, issue_qty REAL, note TEXT, solved TEXT);
+CREATE TABLE IF NOT EXISTS delivery_files (delivery_id INTEGER NOT NULL REFERENCES deliveries(id) ON DELETE CASCADE, document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE, PRIMARY KEY (delivery_id, document_id));
+CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT, title TEXT NOT NULL, text TEXT, url TEXT, key TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, read_at TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_notif_key ON notifications(user_id, key) WHERE key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS ix_notif_user ON notifications(user_id, read_at);
+CREATE TABLE IF NOT EXISTS push_devices (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS price_lists (id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE, name TEXT, format TEXT, valid_from TEXT, valid_until TEXT, count INTEGER, created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS price_list_items (id INTEGER PRIMARY KEY, list_id INTEGER NOT NULL REFERENCES price_lists(id) ON DELETE CASCADE, article_no TEXT, text TEXT NOT NULL, unit TEXT, price REAL NOT NULL, group_name TEXT);
+CREATE INDEX IF NOT EXISTS ix_plitems_list ON price_list_items(list_id);
+CREATE TABLE IF NOT EXISTS secrets (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS betriebe (slug TEXT PRIMARY KEY, name TEXT NOT NULL, active INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+`);
+run('DELETE FROM password_resets WHERE expires_at < ?', new Date().toISOString());
+run("DELETE FROM notifications WHERE created_at < date('now', '-90 day')");
+}
+migrate();

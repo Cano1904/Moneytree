@@ -7,6 +7,8 @@ import { fillExcel, fillGaeb } from '../services/lvExport.js';
 import { offerMail, buildEml } from '../services/mail.js';
 import { mimeFor } from '../services/extract.js';
 import { portalSnapshot, publishOffer } from '../services/portal.js';
+import { ownProjects } from '../rights.js';
+import { LOST_REASONS } from '../../shared/order.js';
 
 const pos = (n) => `${n} ${n === 1 ? 'Position' : 'Positionen'}`;
 
@@ -117,7 +119,7 @@ r.get('/followups', (req, res) => {
   const cond = { today: "f.status = 'offen' AND f.due_date = ?", overdue: "f.status = 'offen' AND f.due_date < ?", open: "f.status = 'offen' AND ? = ?", done: "f.status = 'erledigt' AND ? = ?" }[scope] || "f.status = 'offen'";
   const params = scope === 'open' || scope === 'done' ? [today, today] : [today];
   res.json(all(`SELECT f.*, p.name project_name, p.number project_number, p.contact_name, p.contact_phone, c.name customer_name, c.phone customer_phone, o.number offer_number, o.total_net
-    FROM followups f JOIN projects p ON p.id = f.project_id LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN offers o ON o.id = f.offer_id WHERE ${cond} ORDER BY f.due_date ${scope === 'done' ? 'DESC' : 'ASC'} LIMIT 300`, ...params));
+    FROM followups f JOIN projects p ON p.id = f.project_id LEFT JOIN customers c ON c.id = p.customer_id LEFT JOIN offers o ON o.id = f.offer_id WHERE ${cond} AND ${ownProjects(req.user)} ORDER BY f.due_date ${scope === 'done' ? 'DESC' : 'ASC'} LIMIT 300`, ...params));
 });
 r.post('/projects/:id/followups', (req, res) => {
   if (!req.body.due_date) throw bad('Datum fehlt');
@@ -126,13 +128,15 @@ r.post('/projects/:id/followups', (req, res) => {
 });
 r.patch('/followups/:id', (req, res) => {
   const f = must(get('SELECT * FROM followups WHERE id = ?', req.params.id), 'Wiedervorlage');
-  const { result, note, due_date: due } = req.body;
+  const { result, note, due_date: due, lost_reason: why } = req.body;
+  if (why && !LOST_REASONS.some((x) => x.id === why)) throw bad('Unbekannter Grund');
   const s = getSettings();
   tx(() => {
     if (result) {
       update('followups', f.id, { status: 'erledigt', result, note: note ?? f.note, done_at: new Date().toISOString() });
       const statusMap = { auftrag: 'auftrag', verloren: 'verloren', offen: 'nachfassen', erneut: 'nachfassen' };
       run('UPDATE projects SET status = ?, status_changed_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?', statusMap[result], f.project_id);
+      run('UPDATE projects SET lost_reason = ?, lost_note = ? WHERE id = ?', result === 'verloren' ? why || null : null, result === 'verloren' ? note || null : null, f.project_id);
       if (result === 'erneut' || result === 'offen') insert('followups', { project_id: f.project_id, offer_id: f.offer_id, due_date: due || todayIso(Number(s.followup_days) || 7), note: note || f.note });
       if (note) insert('notes', { project_id: f.project_id, kind: 'telefon', text: `Nachfassen: ${note}`, created_by: uid(req) });
       audit({ userId: uid(req), projectId: f.project_id, entity: 'followup', entityId: f.id, action: `Nachfassen: ${result}`, details: { note } });

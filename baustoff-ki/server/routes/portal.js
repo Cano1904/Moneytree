@@ -4,23 +4,27 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import multer from 'multer';
 import ExcelJS from 'exceljs';
-import { all, get, insert, update, run, tx, audit, parseJsonCols, getSettings } from '../db.js';
+import { all, get, insert, update, run, tx, audit, parseJsonCols, getSettings, keepScope } from '../db.js';
 import { HttpError, bad, must, readDocument, sendFile, todayIso } from '../util.js';
 import { verifyPassword } from '../auth.js';
 import { fixName } from './projects.js';
 import { analyzeLv } from '../services/lvImport.js';
 import { aiStatus } from '../services/ai.js';
 import { mimeFor } from '../services/extract.js';
-import { addMessage, addPortalPositions, bidStatus, checkPortal, closeHouseProject, deliverToHouse, dropPortalFile, messagesOf, portalPositions, readPortalFile, storePortalFile } from '../services/portal.js';
+import { addMessage, addPortalPositions, bidArrived, bidStatus, checkPortal, closeHouseProject, deliverToHouse, dropPortalFile, messagesOf, portalPositions, readPortalFile, storePortalFile } from '../services/portal.js';
 import { compareBids, knownPrices } from '../../shared/compare.js';
 import { classify } from '../../shared/groups.js';
 import { normalizeUnit } from '../../shared/format.js';
 import { parseList } from '../../shared/listParser.js';
 import { TENDER_KIND } from '../../shared/tender.js';
 
+import { notify } from '../services/notify.js';
+import { openQty } from '../../shared/order.js';
+
 const AI_PER_CUSTOMER = 10, AI_PER_DAY = 60; // KI-Auswertungen laufen über den Zugang des Händlers
 const MAX_POSITIONS = 3000;
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+const files = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+const upload = { single: (n) => keepScope(files.single(n)) };
 const txt = (v, n = 300) => { const s = String(v ?? '').trim().slice(0, n); return s || null; };
 const isoDate = (v) => { if (!v) return null; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw bad('Ungültiges Datum'); return v; };
 const number = (v, what, { min = 0, max = 1e9 } = {}) => {
@@ -57,13 +61,23 @@ function bidView(b) {
 // Bewerber aus der Auftragsbörse erscheinen erst, wenn sie ein Angebot abgegeben oder etwas gefragt haben
 const bidsOf = (id) => all('SELECT * FROM portal_bids WHERE request_id = ? ORDER BY is_house DESC, id', id).map(bidView).filter((b) => !b.is_public || b.status === 'abgegeben' || b.messages.length);
 
+/** Lieferstand nach der Zusage an den Betreiber. Lieferanten und Einkaufspreise bleiben beim Händler. */
+function deliveriesOf(q) {
+  const b = q.status === 'vergeben' && get('SELECT project_id FROM portal_bids WHERE id = ? AND is_house = 1', q.awarded_bid_id);
+  if (!b?.project_id) return null;
+  return all("SELECT id, status, delivery_date, delivered_at FROM orders WHERE project_id = ? AND status != 'vorbereitet' ORDER BY COALESCE(delivery_date, '9999'), id", b.project_id).map((o) => ({
+    ...o,
+    items: all('SELECT i.text, i.qty, i.unit, i.credited, COALESCE((SELECT SUM(d.qty) FROM delivery_items d WHERE d.order_item_id = i.id), 0) delivered FROM order_items i WHERE i.order_id = ? ORDER BY i.sort, i.id', o.id).map((i) => ({ text: i.text, qty: i.qty, unit: i.unit, open: openQty(i) })),
+    slips: all('SELECT id, number, created_at FROM deliveries WHERE order_id = ? AND document_id IS NOT NULL ORDER BY id', o.id),
+  }));
+}
 function detail(req, id) {
   const q = ownRequest(req, id);
   const { file_path: file, meta, public_reports: _reports, ...rest } = q;
   const positions = portalPositions(q.id).map(({ layout, request_id: _r, ...p }) => p);
   const history = all(`SELECT p.short_text text, p.unit, i.price, b.submitted_at date FROM portal_bid_items i JOIN portal_bids b ON b.id = i.bid_id JOIN portal_positions p ON p.id = i.position_id JOIN portal_requests r ON r.id = b.request_id
     WHERE r.user_id = ? AND r.id != ? AND b.status = 'abgegeben' AND i.price IS NOT NULL ORDER BY b.submitted_at DESC LIMIT 3000`, req.user.id, q.id);
-  return { ...rest, has_file: Boolean(file), positions, bids: bidsOf(q.id), known: knownPrices(positions, history), house: getSettings().company_name };
+  return { ...rest, has_file: Boolean(file), positions, bids: bidsOf(q.id), known: knownPrices(positions, history), deliveries: deliveriesOf(q), house: getSettings().company_name };
 }
 
 // ---------- Übersicht & Konto ----------
@@ -302,6 +316,13 @@ r.get('/bids/:id/pdf', (req, res) => {
   sendFile(res, buf, doc.filename, doc.mime);
 });
 
+r.get('/requests/:id/deliveries/:slip/pdf', (req, res) => {
+  const q = ownRequest(req);
+  const d = must(get('SELECT d.document_id id FROM deliveries d JOIN orders o ON o.id = d.order_id JOIN portal_bids b ON b.project_id = o.project_id WHERE d.id = ? AND b.id = ? AND b.is_house = 1 AND b.request_id = ?', req.params.slip, q.awarded_bid_id, q.id), 'Lieferschein');
+  const { doc, buf } = readDocument(d.id);
+  sendFile(res, buf, doc.filename, doc.mime);
+});
+
 // ---------- Vergleich & Entscheidung ----------
 r.post('/requests/:id/seen', (req, res) => { run('UPDATE portal_requests SET seen_at = ? WHERE id = ?', new Date().toISOString(), ownRequest(req).id); res.json({ ok: true }); });
 r.post('/requests/:id/award', (req, res) => {
@@ -311,7 +332,8 @@ r.post('/requests/:id/award', (req, res) => {
   if (bidStatus(win) !== 'abgegeben') throw bad('Von diesem Händler liegt noch kein Angebot vor');
   update('portal_requests', q.id, { status: 'vergeben', awarded_bid_id: win.id });
   const house = bids.find((b) => b.is_house);
-  if (house) closeHouseProject(house, house.id === win.id, house.id === win.id ? 'Der Kunde hat das Angebot im Kundenportal zugesagt.' : 'Der Kunde hat sich im Kundenportal für ein anderes Angebot entschieden.');
+  if (house) closeHouseProject(house, house.id === win.id, house.id === win.id ? 'Der Kunde hat das Angebot im Kundenportal zugesagt.' : 'Der Kunde hat sich im Kundenportal für ein anderes Angebot entschieden.', 'anderer');
+  if (win.bidder_user_id) notify(win.bidder_user_id, { kind: 'zusage', title: `Zusage: ${q.public_title || q.name}`, text: 'Der Kunde hat Ihr Angebot angenommen.', url: '/' });
   audit({ userId: req.user.id, entity: 'portal', entityId: q.id, action: 'Zusage' });
   res.json(detail(req, q.id));
 });
@@ -396,6 +418,7 @@ publicBids.put('/public/bid/:token', (req, res) => {
     for (const i of rows) insert('portal_bid_items', { bid_id: b.id, ...i });
     update('portal_bids', b.id, { ...head, ...(submit ? { status: 'abgegeben', submitted_at: new Date().toISOString() } : { status: 'offen' }) });
   });
+  if (submit) bidArrived(b);
   if (submit) run('UPDATE portal_requests SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', q.id);
   res.json(submit ? bidPage(byToken(req)) : { ok: true });
 });

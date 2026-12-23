@@ -114,6 +114,10 @@ export default function PositionDrawer({ id, mode, suppliers, onClose, onChanged
           </div>
         </div>
 
+        {data.lists?.length > 0 && <div className="card stack">
+          <h3 style={{ margin: 0 }}>Aus Preislisten</h3>
+          {data.lists.map((h) => <div key={h.id} className="row between"><div className="grow"><b>{h.text}</b><div className="muted small">{h.supplier_name}{h.article_no ? ` · Art. ${h.article_no}` : ''} · Preisliste vom {fmtDate(h.date)}</div></div><b className="nowrap">{fmtNum(h.price, 2)} €/{h.unit}</b><button className="btn sm" onClick={() => save({ ek: h.price, supplier_id: h.supplier_id, price_source: 'preisliste', price_date: h.date })}>Übernehmen</button></div>)}
+        </div>}
         {data.history.length > 0 && (
           <div className="card">
             <h3>Preishistorie / Objektpreise</h3>

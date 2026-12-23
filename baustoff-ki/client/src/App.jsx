@@ -25,6 +25,13 @@ import Settings from './pages/Settings.jsx';
 import FieldNotes from './pages/FieldNotes.jsx';
 import FieldNoteForm from './components/FieldNoteForm.jsx';
 import Tenders, { Tender } from './pages/Tenders.jsx';
+import Orders from './pages/Orders.jsx';
+import Delivery from './pages/Delivery.jsx';
+import Stats from './pages/Stats.jsx';
+import ResetPassword from './pages/ResetPassword.jsx';
+import Notifications, { Bell } from './components/Bell.jsx';
+import { setLinkBase } from './links.js';
+import { pushOff } from './push.js';
 
 // Kundenbereich und Händlerseite nur bei Bedarf laden
 const PortalApp = lazy(() => import('./portal/PortalApp.jsx'));
@@ -49,14 +56,15 @@ export default function App() {
   const [auth, setAuth] = useState(null);
   const { pathname } = useLocation();
   const nav = useNavigate();
-  const check = useCallback(() => api.get('/auth/status').then(setAuth).catch(() => setAuth({ user: null, firstUser: false })), []);
+  const check = useCallback(() => api.get('/auth/status').then((a) => { setLinkBase(a.base); setAuth(a); }).catch(() => setAuth({ user: null, firstUser: false })), []);
   useEffect(() => { check(); }, [check]);
   useEffect(() => onAuthRequired(() => setAuth((a) => ({ ...(a || {}), user: null }))), []);
   if (/^\/angebot\/[^/]+$/.test(pathname)) return <Suspense fallback={<Splash />}><Routes><Route path="/angebot/:token" element={<DealerBid />} /></Routes></Suspense>;
   if (!auth) return <Splash />;
+  if (/^\/passwort\/[^/]+$/.test(pathname)) return <Routes><Route path="/passwort/:token" element={<ResetPassword onDone={() => { nav('/', { replace: true }); check(); }} />} /></Routes>;
   if (!auth.user && auth.portal && pathname.startsWith('/boerse')) return <Guest />;
-  if (!auth.user) return <Auth status={auth} onDone={(user) => { if (/^\/(einladung|registrieren)/.test(pathname)) nav('/', { replace: true }); setAuth({ ...auth, user, firstUser: false }); }} />;
-  const logout = async () => { await api.post('/auth/logout').catch(() => {}); nav('/'); setAuth({ ...auth, user: null }); };
+  if (!auth.user) return <Auth status={auth} onDone={() => { if (/^\/(einladung|registrieren)/.test(pathname)) nav('/', { replace: true }); check(); }} />;
+  const logout = async () => { await pushOff().catch(() => {}); await api.post('/auth/logout').catch(() => {}); nav('/'); setAuth({ ...auth, user: null }); };
   if (auth.user.role === 'kunde') return <Suspense fallback={<Splash />}><PortalApp user={auth.user} company={auth.company} onLogout={logout} onUser={(user) => setAuth({ ...auth, user })} /></Suspense>;
   return <Shell user={auth.user} onLogout={logout} />;
 }
@@ -77,12 +85,14 @@ export const NAV = [
   { to: '/uebergaben', icon: 'inbox', label: 'Übergaben', count: 'field' },
   { to: '/kunden', icon: 'users', label: 'Kunden' },
   { to: '/projekte', icon: 'folder', label: 'LVs', count: 'fu', sub: [['/projekte', 'Alle LVs'], ['/wiedervorlagen', 'Nachfassen', 'fu']] },
-  { to: '/anfragen', icon: 'truck', label: 'Lieferanten', count: 'req', sub: [['/anfragen', 'Offene Anfragen', 'req'], ['/lieferanten', 'Lieferantenliste'], ['/preise', 'Einkaufspreise']] },
+  { to: '/auftraege', icon: 'truck', label: 'Aufträge', count: 'orders', also: ['/lieferung'] },
+  { to: '/anfragen', icon: 'box', label: 'Lieferanten', count: 'req', ek: true, sub: [['/anfragen', 'Offene Anfragen', 'req'], ['/lieferanten', 'Lieferantenliste'], ['/preise', 'Einkaufspreise']] },
   { to: '/rechner', icon: 'calc', label: 'Material & Pläne', sub: [['/rechner', 'Material-Rechner'], ['/plan', 'Plan ausmessen'], ['/wissen', 'Produkte & Wissen']] },
   { to: '/boerse', icon: 'layers', label: 'Auftragsbörse' },
+  { to: '/auswertung', icon: 'chart', label: 'Auswertung' },
   { to: '/einstellungen', icon: 'settings', label: 'Einstellungen' },
 ];
-const inSection = (n, path) => (n.to === '/' ? path === '/' : [n.to, ...(n.sub || []).map((s) => s[0])].some((p) => path === p || path.startsWith(`${p}/`)));
+const inSection = (n, path) => (n.to === '/' ? path === '/' : [n.to, ...(n.also || []), ...(n.sub || []).map((s) => s[0])].some((p) => path === p || path.startsWith(`${p}/`)));
 
 function SubNav({ counts }) {
   const { pathname } = useLocation();
@@ -108,7 +118,7 @@ function Shell({ user, onLogout }) {
   useEffect(() => { if (settings.data && !showHochbau && mode !== 'galabau') { setModeState('galabau'); ls.set('mode', 'galabau'); } }, [settings.data, showHochbau, mode]);
   useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
   const setMode = (m) => { setModeState(m); ls.set('mode', m); };
-  const counts = dash.data ? { req: dash.data.openRequests.filter((r) => r.waiting).length, fu: dash.data.followups.today.length + dash.data.followups.overdue.length, field: (user.role === 'aussendienst' ? 0 : dash.data.field.open) + dash.data.field.replies } : {};
+  const counts = dash.data ? { req: (dash.data.openRequests || []).filter((r) => r.waiting).length, fu: dash.data.followups.today.length + dash.data.followups.overdue.length, field: (user.role === 'aussendienst' ? 0 : dash.data.field.open) + dash.data.field.replies, orders: !user.see_ek ? 0 : dash.data.orders.projects.filter((p) => ['bestellen', 'mangel'].includes(p.progress.step)).length } : {};
   // Neues vom Außendienst oder Büro ohne Neuladen anzeigen: beim Zurückkehren in die App und alle zwei Minuten
   const { reload: reloadDash } = dash;
   useEffect(() => {
@@ -121,14 +131,14 @@ function Shell({ user, onLogout }) {
   const openFieldNote = useCallback((opts = {}) => setFieldNote(opts), []);
   /** „Neues LV“ von überall öffnen, optional direkt für einen Kunden oder mit abgelegter Datei. */
   const openNewLv = useCallback((opts = {}) => setNewLv(opts), []);
-  const ctx = { mode, setMode, user, isAdmin: user.role === 'admin', showHochbau, reloadSettings: settings.reload, refreshCounts: dash.reload, theme, setTheme, isMobile, counts, onLogout, openNewLv, openFieldNote, fieldTick };
+  const ctx = { mode, setMode, user, isAdmin: user.role === 'admin', canEk: user.see_ek, showHochbau, reloadSettings: settings.reload, refreshCounts: dash.reload, theme, setTheme, isMobile, counts, onLogout, openNewLv, openFieldNote, fieldTick };
   return (
     <AppCtx.Provider value={ctx}>
       <div className="app">
         <nav className="side" aria-label="Hauptmenü">
           <Link to="/" className="brand brand-light"><img className="brand-mark" src="/icon.svg" alt="" /><b>Emca</b></Link>
           {outside ? <button className="btn primary side-cta" onClick={() => openFieldNote()} title="Ans Büro"><Icon name="send" /><span>Ans Büro</span></button> : <button className="btn primary side-cta" onClick={() => openNewLv()} title="Neues LV"><Icon name="plus" /><span>Neues LV</span></button>}
-          {NAV.map((n) => <Link key={n.to} to={n.to} title={n.label} className={inSection(n, pathname) ? 'active' : ''}><Icon name={n.icon} /><span>{n.label}</span>{counts[n.count] ? <b className="cnt">{counts[n.count]}</b> : null}</Link>)}
+          {NAV.filter((n) => user.see_ek || !n.ek).map((n) => <Link key={n.to} to={n.to} title={n.label} className={inSection(n, pathname) ? 'active' : ''}><Icon name={n.icon} /><span>{n.label}</span>{counts[n.count] ? <b className="cnt">{counts[n.count]}</b> : null}</Link>)}
           <div className="side-user">
             <span className="avatar">{initials(user.name)}</span>
             <span className="grow"><b>{user.name}</b><small>{user.role_label}</small></span>
@@ -144,7 +154,8 @@ function Shell({ user, onLogout }) {
             <span className="grow" />
             <SaveIndicator />
             {showHochbau && !isMobile && <Seg options={Object.entries(MODES).map(([k, v]) => ({ value: k, label: v.short }))} value={mode} onChange={setMode} />}
-            <button className="iconbtn" title={theme === 'dark' ? 'Helles Design' : 'Dunkles Design'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
+            <Bell />
+            <button className="iconbtn hide-mobile" title={theme === 'dark' ? 'Helles Design' : 'Dunkles Design'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}><Icon name={theme === 'dark' ? 'sun' : 'moon'} /></button>
           </header>
           <SubNav counts={counts} />
           <Routes>
@@ -156,6 +167,10 @@ function Shell({ user, onLogout }) {
             <Route path="/kunden/:id" element={<Customer />} />
             <Route path="/projekte" element={<Projects />} />
             <Route path="/projekte/:id" element={<ProjectRoute />} />
+            <Route path="/auftraege" element={<Orders />} />
+            <Route path="/lieferung/:id" element={<Delivery key={pathname} />} />
+            <Route path="/auswertung" element={<Stats />} />
+            <Route path="/meldungen" element={<Notifications />} />
             <Route path="/anfragen" element={<Requests />} />
             <Route path="/wiedervorlagen" element={<FollowUps />} />
             <Route path="/plan" element={<PlanPage />} />
@@ -177,7 +192,7 @@ function Shell({ user, onLogout }) {
             {outside ? <button className="bn-plus" onClick={() => openFieldNote()} aria-label="Ans Büro"><span><Icon name="send" size={22} /></span>Ans Büro</button>
               : <button className="bn-plus" onClick={() => openNewLv()} aria-label="Neues LV"><span><Icon name="plus" size={24} /></span>Neues LV</button>}
             <NavLink to="/uebergaben"><Icon name="inbox" size={22} />Übergaben{counts.field ? <b className="cnt">{counts.field}</b> : null}</NavLink>
-            <NavLink to="/mehr"><Icon name="menu" size={22} />Mehr{counts.req ? <b className="cnt">{counts.req}</b> : null}</NavLink>
+            <NavLink to="/mehr"><Icon name="menu" size={22} />Mehr{(user.see_ek ? counts.req || 0 : 0) + (counts.orders || 0) ? <b className="cnt">{(user.see_ek ? counts.req || 0 : 0) + (counts.orders || 0)}</b> : null}</NavLink>
           </nav>
         )}
         {fieldNote && <FieldNoteForm project={fieldNote.project} onClose={() => setFieldNote(null)} onDone={() => { setFieldTick((n) => n + 1); dash.reload(); }} />}

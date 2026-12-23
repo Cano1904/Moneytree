@@ -33,6 +33,7 @@ export default defineConfig({
   resolve: { alias: [
     exact('node:sqlite', e('sqlite.js')), exact('node:fs', e('fs.js')), exact('node:path', e('path.js')), exact('node:crypto', e('crypto.js')),
     exact('node:os', e('os.js')), exact('node:module', e('module.js')), exact('express', e('express.js')), exact('multer', e('multer.js')),
+    exact('node:async_hooks', e('async_hooks.js')), exact('web-push', e('versand.js')), exact('nodemailer', e('versand.js')),
     exact('mammoth', e('mammoth.js')), exact('@anthropic-ai/sdk', e('ki.js')),
     exact('pdfkit', nm('pdfkit/js/pdfkit.standalone.js')), exact('exceljs', nm('exceljs/dist/exceljs.min.js')),
     exact('pdfjs-dist/build/pdf.worker.min.mjs\\?url', e('pdfworker-url.js')), exact('pdfjs-dist', nm('pdfjs-dist/legacy/build/pdf.mjs')),

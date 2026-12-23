@@ -68,7 +68,7 @@ export const FOLLOWUP_RESULTS = [
 
 export const DOC_CATEGORIES = {
   lv_original: 'Original-LV', plan: 'Plan', anfrage: 'Lieferantenanfrage', lieferantenangebot: 'Lieferantenangebot', kalkulation: 'Kalkulation',
-  deckblatt: 'Deckblatt', angebot: 'Angebot', anhang: 'Anhang', korrespondenz: 'Korrespondenz', sonstiges: 'Sonstiges',
+  deckblatt: 'Deckblatt', angebot: 'Angebot', anhang: 'Anhang', korrespondenz: 'Korrespondenz', lieferschein: 'Lieferschein', lieferfoto: 'Fotos von der Lieferung', sonstiges: 'Sonstiges',
 };
 
 /** Abgeleiteter Positionsstatus für die Ampel (wird nicht gespeichert). */

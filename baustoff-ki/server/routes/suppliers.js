@@ -8,6 +8,7 @@ import { suggestSuppliers } from './lv.js';
 import { analyzeQuote } from '../services/quoteImport.js';
 import { mimeFor } from '../services/extract.js';
 import { round } from '../../shared/format.js';
+import { onlyOwn, ownOnly, ownProjects } from '../rights.js';
 
 const r = Router();
 const SUP_FIELDS = ['name', 'phone', 'email', 'address', 'groups', 'delivery_days', 'preferred', 'notes'];
@@ -36,6 +37,9 @@ r.get('/suppliers/:id', (req, res) => {
   s.quotes = all('SELECT q.*, p.name project_name, (SELECT COUNT(*) FROM supplier_quote_items i WHERE i.quote_id = q.id) items FROM supplier_quotes q LEFT JOIN projects p ON p.id = q.project_id WHERE q.supplier_id = ? ORDER BY q.id DESC', s.id);
   s.requests = all('SELECT r.*, p.name project_name FROM supplier_requests r JOIN projects p ON p.id = r.project_id WHERE r.supplier_id = ? ORDER BY r.id DESC', s.id);
   s.prices = all('SELECT pr.*, p.name project_name FROM prices pr LEFT JOIN projects p ON p.id = pr.project_id WHERE pr.supplier_id = ? ORDER BY pr.date DESC, pr.id DESC LIMIT 200', s.id);
+  s.quotes = onlyOwn(req.user, s.quotes);
+  s.requests = onlyOwn(req.user, s.requests);
+  if (ownOnly(req.user)) for (const p of s.prices) delete p.project_name;
   res.json(s);
 });
 r.patch('/suppliers/:id', (req, res) => {
@@ -68,7 +72,7 @@ function buildMail(reqRow, user) {
 const userOf = (req) => (uid(req) ? get('SELECT * FROM users WHERE id = ?', uid(req)) : null);
 
 r.get('/requests', (req, res) => {
-  const where = [], p = [];
+  const where = [ownProjects(req.user, 'pj')], p = [];
   if (req.query.status) { where.push(`r.status IN (${req.query.status.split(',').map(() => '?').join(',')})`); p.push(...req.query.status.split(',')); }
   if (req.query.waiting) where.push(WAITING_SQL);
   if (req.query.project_id) { where.push('r.project_id = ?'); p.push(req.query.project_id); }
@@ -216,6 +220,7 @@ r.post('/projects/:id/quotes', (req, res) => {
   if (!b.supplier_id) throw bad('Lieferant fehlt');
   const items = (b.items || []).filter((i) => i.price !== null && i.price !== undefined && i.price !== '');
   if (!items.length) throw bad('Keine Preise zum Übernehmen');
+  for (const i of items) if (i.position_id && get('SELECT l.project_id p FROM lv_positions x JOIN lvs l ON l.id = x.lv_id WHERE x.id = ?', i.position_id)?.p !== projectId) throw bad('Position gehört nicht zu diesem Projekt');
   const result = tx(() => {
     const qid = insert('supplier_quotes', { project_id: projectId, supplier_id: b.supplier_id, request_id: b.request_id || null, document_id: b.document_id || null, source: b.source || 'angebot', quote_no: b.quote_no, valid_until: b.valid_until || null, freight_total: b.freight_total || null, discount_pct: b.discount_pct || null, delivery_time: b.delivery_time, notes: b.notes, created_by: uid(req) });
     // Pauschalfracht nach Warenwert auf übernommene Positionen verteilen
@@ -250,7 +255,7 @@ r.post('/projects/:id/quotes', (req, res) => {
 });
 
 r.get('/quotes', (req, res) => {
-  const where = [], p = [];
+  const where = [ownOnly(req.user) ? ownProjects(req.user, 'pj') : '1=1'], p = [];
   if (req.query.supplier_id) { where.push('q.supplier_id = ?'); p.push(req.query.supplier_id); }
   if (req.query.project_id) { where.push('q.project_id = ?'); p.push(req.query.project_id); }
   res.json(all(`SELECT q.*, s.name supplier_name, pj.name project_name FROM supplier_quotes q LEFT JOIN suppliers s ON s.id = q.supplier_id LEFT JOIN projects pj ON pj.id = q.project_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY q.id DESC LIMIT 300`, ...p));
@@ -265,6 +270,7 @@ r.get('/quotes/:id', (req, res) => {
 r.get('/prices', (req, res) => {
   const where = [], p = [];
   if (req.query.q) { where.push('(pr.text LIKE ? OR pd.name LIKE ? OR pr.group_name LIKE ?)'); p.push(...Array(3).fill(`%${req.query.q}%`)); }
+  if (ownOnly(req.user)) where.push(`(pr.project_id IS NULL OR ${ownProjects(req.user, 'pj')})`);
   for (const k of ['product_id', 'supplier_id', 'project_id']) if (req.query[k]) { where.push(`pr.${k} = ?`); p.push(req.query[k]); }
   res.json(all(`SELECT pr.*, s.name supplier_name, pj.name project_name, pd.name product_name FROM prices pr LEFT JOIN suppliers s ON s.id = pr.supplier_id
     LEFT JOIN projects pj ON pj.id = pr.project_id LEFT JOIN products pd ON pd.id = pr.product_id ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY pr.date DESC, pr.id DESC LIMIT 500`, ...p));

@@ -10,6 +10,7 @@
     "build:test": "vite build --config testversion/vite.config.js",
     "start": "node --no-warnings server/index.js",
     "samples": "node scripts/make-samples.js",
+    "passwort": "node --no-warnings server/passwort.js",
     "test": "node --no-warnings --test tests/*.test.js"
   },
   "engines": {
@@ -20,12 +21,15 @@
     "exceljs": "^4.4.0",
     "express": "^5.2.1",
     "fast-xml-parser": "^5.11.2",
+    "jszip": "^3.10.2",
     "mammoth": "^1.13.0",
     "multer": "^2.4.0",
+    "nodemailer": "^11.1.0",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.4.299",
     "pdfkit": "^0.20.2",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@noble/hashes": "^2.5.1",

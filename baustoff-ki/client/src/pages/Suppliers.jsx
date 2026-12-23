@@ -7,6 +7,7 @@ import { useApp } from '../App.jsx';
 import { requestStatusLabel } from '../../../shared/status.js';
 import { GROUPS, MODES } from '../../../shared/groups.js';
 import { fmtDate, fmtNum } from '../../../shared/format.js';
+import PriceLists from '../components/PriceLists.jsx';
 
 const blank = { name: '', phone: '', email: '', address: '', groups: [], delivery_days: '', preferred: 0, notes: '', contacts: [] };
 
@@ -32,6 +33,7 @@ export default function Suppliers() {
           </div>
         )) : <Empty>{data ? 'Keine Lieferanten. Legen Sie Lieferanten mit Warengruppen an – dann ordnet Emca sie automatisch zu.' : 'Lade …'}</Empty>}
       </div>
+      <PriceLists />
       {edit && <SupplierEdit s={edit} onClose={() => { setEdit(null); reload(); }} />}
       {detail && <SupplierDetail id={detail} onClose={() => setDetail(null)} onEdit={(s) => { setDetail(null); setEdit(s); }} />}
     </div>
